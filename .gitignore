@@ -25,3 +25,4 @@ image
 rclone.conf
 
 .ha_run.lock
+.DS_Store
