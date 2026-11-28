@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: #ffffff; }
+  body { width: 1000px; font-family: "Inter", "Helvetica Neue", Arial, sans-serif; }
+  svg { display: block; }
+  .title { font-size: 19px; font-weight: 700; fill: #1f1f1f; }
+  .box-title { font-size: 15px; font-weight: 700; fill: #1f1f1f; }
+  .box-text { font-size: 12.5px; fill: #555555; }
+  .label { font-size: 12.5px; fill: #555555; }
+  .arrow { stroke: #c5c3bb; stroke-width: 1.6; fill: none; marker-end: url(#head); }
+  .box { fill: #ffffff; stroke: #c9c8c2; stroke-width: 2; }
+  .inner { fill: #f6f6f4; stroke: #c9c8c2; stroke-width: 1.5; }
+</style>
+</head>
+<body>
+<svg width="1000" height="630" viewBox="0 0 1000 630" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c5c3bb"/>
+    </marker>
+  </defs>
+
+  <text class="title" x="20" y="32">Two loops sit on top of the tekmar; only setpoints leave Home Assistant</text>
+
+  <!-- readings -->
+  <rect class="box" x="20" y="165" width="250" height="110" rx="10"/>
+  <text class="box-title" x="36" y="192">Readings</text>
+  <text class="box-text" x="36" y="214">tekmar air reading, whole °F</text>
+  <text class="box-text" x="36" y="233">setpoint from the wall</text>
+  <text class="box-text" x="36" y="252">or a preset (never written)</text>
+
+  <!-- Home Assistant supervisor -->
+  <rect x="310" y="60" width="360" height="460" rx="12" fill="#ededeb" stroke="#c9c8c2" stroke-width="2"/>
+  <text class="box-title" x="330" y="88">Home Assistant supervisor</text>
+  <text class="box-text" x="330" y="109">runs on each reading or setpoint change,</text>
+  <text class="box-text" x="330" y="127">and every 5 minutes</text>
+
+  <rect class="inner" x="330" y="145" width="320" height="82" rx="9"/>
+  <text class="box-title" x="346" y="171">Staging integrator</text>
+  <text class="box-text" x="346" y="192">degree-minutes of shortfall</text>
+  <text class="box-text" x="346" y="211">+30 starts boost, +60 arms assist</text>
+
+  <rect class="inner" x="330" y="255" width="320" height="100" rx="9"/>
+  <text class="box-title" x="346" y="281">State machine</text>
+  <text class="box-text" x="346" y="302">stages: radiant only, release, boost,</text>
+  <text class="box-text" x="346" y="321">assist, recovery</text>
+  <text class="box-text" x="346" y="340">one step at a time; 2 °F short skips to recovery</text>
+
+  <rect x="330" y="383" width="320" height="117" rx="9" fill="#dce8f6" stroke="#2a78d6" stroke-width="2"/>
+  <text class="box-title" x="346" y="409">Floor loop (outer PI)</text>
+  <text class="box-text" x="346" y="430">minimum = learned level + nudge,</text>
+  <text class="box-text" x="346" y="449">clipped to floor − 2 to + 1 °F;</text>
+  <text class="box-text" x="346" y="468">top of the window in assist,</text>
+  <text class="box-text" x="346" y="487">stepped down to floor − 2 in release</text>
+
+  <path class="arrow" d="M270,200 L328,200"/>
+  <path class="arrow" d="M490,227 L490,253"/>
+  <path class="arrow" d="M490,355 L490,381"/>
+
+  <!-- Mitsubishi -->
+  <rect class="box" x="720" y="60" width="260" height="118" rx="10"/>
+  <text class="box-title" x="736" y="87">Mitsubishi head</text>
+  <text class="box-text" x="736" y="108">MLZ-KP cassette, Kumo Cloud</text>
+  <text class="box-text" x="736" y="127">HA sets mode and setpoint</text>
+  <text class="box-text" x="736" y="146">own inverter control on its</text>
+  <text class="box-text" x="736" y="165">MHK2 wall thermostat</text>
+  <path class="arrow" d="M650,305 L686,305 L686,119 L718,119"/>
+
+  <!-- tekmar -->
+  <rect class="box" x="720" y="245" width="260" height="105" rx="10"/>
+  <text class="box-title" x="736" y="272">tekmar 561</text>
+  <text class="box-text" x="736" y="293">air loop P on the room</text>
+  <text class="box-text" x="736" y="312">floor loop P on the minimum</text>
+  <text class="box-text" x="736" y="331">calls when either asks</text>
+  <path class="arrow" d="M650,441 L702,441 L702,297 L718,297"/>
+
+  <!-- radiant floor -->
+  <rect class="box" x="720" y="405" width="260" height="95" rx="10"/>
+  <text class="box-title" x="736" y="432">Radiant floor</text>
+  <text class="box-text" x="736" y="453">Navien NFC boiler, outdoor reset</text>
+  <text class="box-text" x="736" y="472">85 °F floor sensor cap</text>
+  <path class="arrow" d="M850,350 L850,403"/>
+  <text class="label" x="860" y="382">heat call</text>
+
+  <!-- room -->
+  <rect class="box" x="310" y="548" width="670" height="58" rx="10"/>
+  <text class="box-title" x="645" y="582" text-anchor="middle">Room (Living Room or Den)</text>
+  <path class="arrow" d="M850,500 L850,546"/>
+  <path class="arrow" d="M980,119 L994,119 L994,577 L982,577"/>
+  <path class="arrow" d="M310,577 L145,577 L145,277"/>
+  <text class="label" x="155" y="430">measured</text>
+</svg>
+</body>
+</html>

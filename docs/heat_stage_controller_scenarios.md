@@ -21,7 +21,7 @@ Two things to know:
 
 ## The control structure
 
-![Control structure: Home Assistant supervisor with staging integrator, stage machine and floor loop above the tekmar and the heat pump](images/heat_stage_controller/control_structure.png)
+![Control structure: Home Assistant supervisor with staging integrator, state machine and floor loop above the tekmar and the Mitsubishi](images/heat_stage_controller/control_structure.png)
 
 The tekmar keeps its own two proportional loops; Home Assistant only moves the floor minimum (the setpoint of the tekmar's floor loop) and the Mitsubishi's mode and setpoint. Living Room and Den run the same logic.
 
@@ -29,7 +29,7 @@ The tekmar keeps its own two proportional loops; Home Assistant only moves the f
 
 ## The five stages
 
-![Revision 5.1 stage machine: radiant only, release, boost, assist and recovery with their transitions](images/heat_stage_controller/stage_machine.png)
+![Revision 5.1 state machine: radiant only, release, boost, assist and recovery with their transitions](images/heat_stage_controller/stage_machine.png)
 
 Rules are checked in order on every run and the first match wins. "Short" means the tekmar reads 1 °F or more below setpoint. The 2 °F shortcut to recovery applies from every other stage, provided the heat pump has been off 15 minutes or is already in heat mode (resting, or running in assist). The colors are the same in every scenario chart below: grey radiant only, purple release, blue boost, orange assist, green recovery.
 
@@ -379,4 +379,4 @@ The controller is the package's automation (steps 3 to 8) ported line by line to
 
 **Limits.** One room node, so no wall mass; the tekmar reading equals the room temperature, so the extra swing seen at the thermostat is not modeled; the sun is a simple bump; the Den is not simulated. The results show how the rules interact, not how many minutes a real recovery will take.
 
-To regenerate the charts and tables: `python3 tools/heat_stage_sim/make_report.py` from the repo root (see the simulator's [README](../tools/heat_stage_sim/README.md)). The stage diagram is drawn from [`tools/heat_stage_sim/stage_machine.html`](../tools/heat_stage_sim/stage_machine.html).
+To regenerate the charts and tables: `python3 tools/heat_stage_sim/make_report.py` from the repo root (see the simulator's [README](../tools/heat_stage_sim/README.md)). The two diagrams are drawn from [`tools/heat_stage_sim/control_structure.html`](../tools/heat_stage_sim/control_structure.html) and [`tools/heat_stage_sim/stage_machine.html`](../tools/heat_stage_sim/stage_machine.html).
