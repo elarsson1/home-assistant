@@ -25,8 +25,10 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 FIGURE_DIR = os.path.join(REPO, "docs", "images", "heat_stage_controller")
 CSV_DIR = os.path.join(HERE, "output")
 
-STAGE_COLORS = {"radiant_only": "#c9c8c2", "boost": "#2a78d6", "assist": "#e8743b", "recovery": "#1fa67a"}
-STAGE_LABELS = {"radiant_only": "radiant only", "boost": "boost", "assist": "assist", "recovery": "recovery"}
+STAGE_COLORS = {"radiant_only": "#c9c8c2", "release": "#9b6bd3", "boost": "#2a78d6", "assist": "#e8743b",
+                "recovery": "#1fa67a"}
+STAGE_LABELS = {"radiant_only": "radiant only", "release": "release", "boost": "boost", "assist": "assist",
+                "recovery": "recovery"}
 INK, QUIET, GRID = "#1f1f1f", "#6b6b6b", "#e6e6e6"
 MODE_LABELS = {"off": "tekmar alone", "nudge_only": "nudge only", "full": "learned level"}
 
@@ -217,7 +219,7 @@ def plot_scenario(plt, path, scenario, rows):
         style(ax)
 
     handles = [plt.Rectangle((0, 0), 1, 1, color=STAGE_COLORS[s], alpha=0.5) for s in STAGE_COLORS]
-    fig.legend(handles, [STAGE_LABELS[s] for s in STAGE_COLORS], loc="upper right", ncol=4, fontsize=8,
+    fig.legend(handles, [STAGE_LABELS[s] for s in STAGE_COLORS], loc="upper right", ncol=5, fontsize=8,
                frameon=False, bbox_to_anchor=(0.99, 0.955))
     fig.suptitle(scenario.title, x=0.01, ha="left", fontweight="bold")
     fig.text(0.01, 0.948, scenario.description + " · grey bars under the outdoor line: internal gains",
@@ -260,6 +262,71 @@ def plot_revision_comparison(plt, path, comparison):
     plt.close(fig)
 
 
+def plot_release_test(plt, path, scenario, runs, start, end):
+    """Zoom on the release test: floor minimum in revision 5 against 5.1."""
+    fig, (room_ax, floor_ax) = plt.subplots(2, 1, figsize=(9.5, 6.2), sharex=True,
+                                            gridspec_kw=dict(height_ratios=[1.3, 2]))
+    rows5, rows51 = runs["5"][start:end], runs["5.1"][start:end]
+    hours = [r["minute"] / 60 for r in rows51]
+
+    # revision 5.1 stage bands
+    segments = []
+    for r in rows51:
+        if segments and segments[-1][2] == r["stage"]:
+            segments[-1][1] = r["minute"] + 1
+        else:
+            segments.append([r["minute"], r["minute"] + 1, r["stage"]])
+    for ax in (room_ax, floor_ax):
+        for seg_start, seg_end, stage in segments:
+            ax.axvspan(seg_start / 60, seg_end / 60, color=STAGE_COLORS[stage],
+                       alpha=0.14 if stage != "radiant_only" else 0.25, lw=0)
+
+    room_ax.step(hours, [r["setpoint"] for r in rows51], where="post", color=QUIET, ls="--", lw=1.2, label="setpoint")
+    room_ax.plot(hours, [r["room_true"] for r in rows51], color="#b5b3a9", lw=1.2, label="true room (5.1)")
+    room_ax.step(hours, [r["room_reading"] for r in rows51], where="post", color=INK, lw=1.5,
+                 label="tekmar reading (5.1)")
+    room_ax.set_ylabel("Room °F")
+    room_ax.legend(fontsize=8, ncol=3, frameon=False, loc="lower right", bbox_to_anchor=(1, 0.98))
+
+    floor_ax.step(hours, [r["floor_reading"] for r in rows51], where="post", color=INK, lw=1.5,
+                  label="floor reading (5.1)")
+    floor_ax.step(hours, [r["floor_minimum"] if r["floor_minimum"] > 0 else float("nan") for r in rows5],
+                  where="post", color="#9a9890", lw=2, ls="--", label="floor minimum, revision 5")
+    floor_ax.step(hours, [r["floor_minimum"] if r["floor_minimum"] > 0 else float("nan") for r in rows51],
+                  where="post", color=STAGE_COLORS["boost"], lw=2, label="floor minimum, revision 5.1")
+    floor_ax.plot(hours, [r["learned_floor_level"] for r in rows51], color=STAGE_COLORS["assist"], lw=1.6,
+                  ls=":", label="learned level")
+    floor_ax.set_ylabel("Floor °F")
+    floor_ax.legend(fontsize=8, ncol=2, frameon=False, loc="lower left")
+
+    # mark the last short reading, the start of release, each step and the end
+    release_start = next(r["minute"] for r in rows51 if r["stage"] == "release")
+    release_end = next(r["minute"] for r in rows51 if r["minute"] > release_start and r["stage"] != "release")
+    last_short = max(r["minute"] for r in rows51 if r["setpoint"] - r["room_reading"] >= 1
+                     and r["minute"] < release_start)
+    marks = [(last_short, "last short\nreading"), (release_start, "release:\nfirst step")]
+    marks += [(m, "next step") for m in range(release_start + 30, release_end, 30)]
+    marks += [(release_end, "radiant\nonly")]
+    for minute, label in marks:
+        for ax in (room_ax, floor_ax):
+            ax.axvline(minute / 60, color=QUIET, ls=":", lw=1)
+        floor_ax.annotate(label, (minute / 60, 1.0), xycoords=("data", "axes fraction"), xytext=(3, -22),
+                          textcoords="offset points", fontsize=7.5, color=INK)
+    ticks = list(range(int(hours[0]) + 1, int(hours[-1]) + 1))
+    floor_ax.set_xticks(ticks)
+    floor_ax.set_xticklabels([scenario.clock(h * 60) for h in ticks])
+    floor_ax.set_xlim(hours[0], hours[-1])
+    for ax in (room_ax, floor_ax):
+        style(ax)
+    fig.suptitle("Release: the floor minimum steps down to floor − 2, and the floor stays put",
+                 x=0.01, ha="left", fontweight="bold")
+    fig.text(0.01, 0.935, f"Scenario {scenario.number}, {scenario.clock(rows51[0]['minute'])} to "
+             f"{scenario.clock(rows51[-1]['minute'])} · background: revision 5.1 stage", fontsize=8.5, color=QUIET)
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
+
+
 def style(ax):
     ax.grid(axis="y", color=GRID, lw=0.8)
     for side in ("top", "right"):
@@ -279,7 +346,7 @@ def main():
         import matplotlib.pyplot as plt
         os.makedirs(FIGURE_DIR, exist_ok=True)
 
-    print("## Scenarios (revision 5)\n")
+    print("## Scenarios (revision 5.1)\n")
     for scenario in SCENARIOS:
         rows, changes = simulate(scenario.schedule, scenario.minutes)
         write_csv(os.path.join(CSV_DIR, f"{scenario.key}.csv"),
@@ -318,7 +385,7 @@ def main():
     print("| Scenario | Revision | Reads setpoint | 2 °F short | Heat pump off → heat | Heat pump full-load hours | Stage changes |")
     print("| --- | --- | --- | --- | --- | --- | --- |")
     comparison = []
-    for scenario in SCENARIOS:
+    for scenario in [s for s in SCENARIOS if s.number <= 8]:  # scenario 9 was added in revision 5.1
         for revision in ("4.1", "5"):
             stats = summarize(*simulate(scenario.schedule, scenario.minutes, revision=revision))
             comparison.append(dict(scenario=scenario, revision=revision, **stats))
@@ -326,7 +393,49 @@ def main():
                   f"{stats['two_short']:.0%} | {stats['heat_pump_starts']} | "
                   f"{stats['heat_pump_full_load_hours']:.1f} | {stats['stage_changes']} |")
 
+    print("\n## Revision 5 against revision 5.1\n")
+    print("| Scenario | Revision | Reads setpoint | Reads short | 2 °F short | Heat pump off → heat | "
+          "Heat pump full-load hours | Stage changes | Hours in boost |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    release_runs = {}
+    for scenario in SCENARIOS:
+        for revision in ("5", "5.1"):
+            rows, changes = simulate(scenario.schedule, scenario.minutes, revision=revision)
+            if scenario.key == "mild_raise":
+                release_runs[revision] = rows
+            stats = summarize(rows, changes)
+            short = sum(r["setpoint"] - r["room_reading"] >= 1 for r in rows) / len(rows)
+            boost_hours = sum(r["stage"] == "boost" for r in rows) / 60
+            print(f"| {scenario.number}, {scenario.key} | {revision} | {stats['reads_setpoint']:.0%} | {short:.0%} | "
+                  f"{stats['two_short']:.0%} | {stats['heat_pump_starts']} | "
+                  f"{stats['heat_pump_full_load_hours']:.1f} | {stats['stage_changes']} | {boost_hours:.1f} |")
+
+    print("\n## Leaving boost in mild weather, 48 h runs\n")
+    print("| Case | Revision | Hours in boost | Reads short | Mean shortfall °F | Releases tried | "
+          "Back to boost | Radiant only reached | Heat pump starts |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    mild_cases = [("65 °F at 48.5 °F, from a cool floor", steady(48.5, 65), dict(warmup_minutes=0, initial=(65, 72))),
+                  ("65 °F at 44 °F", steady(44, 65), {}),
+                  ("68 °F at 47 °F", steady(47), {}),
+                  ("68 °F at 45 °F", steady(45), {}),
+                  ("68 °F at 44 °F", steady(44), {})]
+    for label, schedule, kwargs in mild_cases:
+        for revision in ("5", "5.1"):
+            rows, changes = simulate(schedule, 48 * HOUR, revision=revision, **kwargs)
+            stats = summarize(rows, changes)
+            short = sum(r["setpoint"] - r["room_reading"] >= 1 for r in rows) / len(rows)
+            shortfall = sum(r["setpoint"] - r["room_true"] for r in rows) / len(rows)
+            boost_hours = sum(r["stage"] == "boost" for r in rows) / 60
+            tried = sum(1 for _, old, new in changes if new == "release")
+            failed = sum(1 for _, old, new in changes if old == "release" and new == "boost")
+            to_radiant = sum(1 for _, old, new in changes if old in ("boost", "release") and new == "radiant_only")
+            print(f"| {label} | {revision} | {boost_hours:.1f} | {short:.0%} | {shortfall:.2f} | {tried} | {failed} | "
+                  f"{to_radiant} | {stats['heat_pump_starts']} |")
+
     if plt:
+        mild_raise = next(s for s in SCENARIOS if s.key == "mild_raise")
+        plot_release_test(plt, os.path.join(FIGURE_DIR, "release_test.png"), mild_raise, release_runs,
+                          5 * HOUR, 12 * HOUR)
         plot_floor_loop_duty(plt, os.path.join(FIGURE_DIR, "floor_loop_duty.png"))
         plot_steady_45(plt, os.path.join(FIGURE_DIR, "steady_45_floor_minimum.png"), steady_runs)
         plot_steady_sweep(plt, os.path.join(FIGURE_DIR, "steady_state_by_outdoor.png"), sweep)

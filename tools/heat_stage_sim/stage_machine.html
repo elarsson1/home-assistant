@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: #ffffff; }
+  body { width: 1000px; font-family: "Inter", "Helvetica Neue", Arial, sans-serif; }
+  svg { display: block; }
+  .title { font-size: 19px; font-weight: 700; fill: #1f1f1f; }
+  .box-title { font-size: 15px; font-weight: 700; }
+  .box-text { font-size: 12.3px; fill: #555555; }
+  .label { font-size: 12.5px; fill: #555555; }
+  .note { font-size: 13px; fill: #555555; }
+  .arrow { stroke: #c5c3bb; stroke-width: 1.6; fill: none; marker-end: url(#head); }
+  .line { stroke: #c5c3bb; stroke-width: 1.6; fill: none; }
+  .halo { stroke: #ffffff; stroke-width: 5; paint-order: stroke; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+<svg width="1000" height="640" viewBox="0 0 1000 640" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c5c3bb"/>
+    </marker>
+  </defs>
+
+  <text class="title" x="20" y="32">Revision 5.1: release finds out whether the tekmar can hold the room before boost hands over</text>
+
+  <!-- radiant only -> boost, arc over the row -->
+  <path class="arrow" d="M110,120 L110,78 L630,78 L630,118"/>
+  <text class="label halo" x="370" y="72" text-anchor="middle">integrator +30</text>
+
+  <!-- boxes: top row -->
+  <g>
+    <rect x="20" y="120" width="180" height="100" rx="10" fill="#ffffff" stroke="#c9c8c2" stroke-width="2"/>
+    <text class="box-title" x="36" y="146" fill="#1f1f1f">radiant only</text>
+    <text class="box-text" x="36" y="168">floor minimum: 0</text>
+    <text class="box-text" x="36" y="186">heat pump: off, or resting</text>
+    <text class="box-text" x="36" y="204">3 °F below in freeze risk</text>
+  </g>
+  <g>
+    <rect x="280" y="120" width="180" height="100" rx="10" fill="#f3edfb" stroke="#9b6bd3" stroke-width="2"/>
+    <text class="box-title" x="296" y="146" fill="#1f1f1f">release</text>
+    <text class="box-text" x="296" y="168">floor min: −1 °F every</text>
+    <text class="box-text" x="296" y="186">30 min, to floor − 2</text>
+    <text class="box-text" x="296" y="204">heat pump: as radiant only</text>
+  </g>
+  <g>
+    <rect x="540" y="120" width="180" height="100" rx="10" fill="#e6f0fb" stroke="#2a78d6" stroke-width="2"/>
+    <text class="box-title" x="556" y="146" fill="#1f1f1f">boost</text>
+    <text class="box-text" x="556" y="168">floor minimum: PI loop</text>
+    <text class="box-text" x="556" y="186">level learns after 45 min</text>
+    <text class="box-text" x="556" y="204">heat pump: as radiant only</text>
+  </g>
+  <g>
+    <rect x="800" y="120" width="180" height="100" rx="10" fill="#fdece4" stroke="#e8743b" stroke-width="2"/>
+    <text class="box-title" x="816" y="146" fill="#1f1f1f">assist</text>
+    <text class="box-text" x="816" y="168">floor min: top of window</text>
+    <text class="box-text" x="816" y="186">heat pump: heat, setpoint</text>
+    <text class="box-text" x="816" y="204">±1 °F from its own reading</text>
+  </g>
+
+  <!-- release -> radiant only -->
+  <path class="arrow" d="M280,170 L202,170"/>
+  <text class="label" x="240" y="236" text-anchor="middle">held 30 min at</text>
+  <text class="label" x="240" y="252" text-anchor="middle">floor − 2, or reads over</text>
+  <path class="line" d="M240,172 L240,222" stroke-dasharray="2 3"/>
+
+  <!-- boost -> release (upper) and release -> boost (lower) -->
+  <path class="arrow" d="M540,150 L462,150"/>
+  <text class="label" x="500" y="102" text-anchor="middle">3 h not short</text>
+  <path class="line" d="M500,107 L500,148" stroke-dasharray="2 3"/>
+  <path class="arrow" d="M460,192 L538,192"/>
+  <text class="label" x="500" y="236" text-anchor="middle">reads short;</text>
+  <text class="label" x="500" y="252" text-anchor="middle">integrator 0, level kept</text>
+  <path class="line" d="M500,194 L500,222" stroke-dasharray="2 3"/>
+
+  <!-- boost -> assist (upper) and assist -> boost (lower) -->
+  <path class="arrow" d="M720,150 L798,150"/>
+  <text class="label" x="760" y="102" text-anchor="middle">short and integrator +60</text>
+  <path class="line" d="M760,107 L760,148" stroke-dasharray="2 3"/>
+  <path class="arrow" d="M800,192 L722,192"/>
+  <text class="label" x="760" y="236" text-anchor="middle">20 min not short;</text>
+  <text class="label" x="760" y="252" text-anchor="middle">integrator +30,</text>
+  <text class="label" x="760" y="268" text-anchor="middle">level raised to floor</text>
+  <path class="line" d="M760,194 L760,222" stroke-dasharray="2 3"/>
+
+  <!-- boost -> radiant only directly, below the row -->
+  <path class="arrow" d="M590,220 L590,300 L130,300 L130,222"/>
+  <text class="label" x="146" y="320">3 h not short, and room reads over</text>
+  <text class="label" x="146" y="336">or floor above the level: nothing to test</text>
+
+  <!-- shortcut bus to recovery -->
+  <path class="line" d="M50,220 L50,366 L860,366"/>
+  <path class="line" d="M420,220 L420,366"/>
+  <path class="line" d="M680,220 L680,366"/>
+  <path class="line" d="M860,220 L860,366"/>
+  <path class="arrow" d="M620,366 L620,418"/>
+  <text class="label" x="606" y="396" text-anchor="end">2 °F short, from any stage</text>
+
+  <!-- recovery -->
+  <g>
+    <rect x="530" y="420" width="180" height="100" rx="10" fill="#e3f5ee" stroke="#1fa67a" stroke-width="2"/>
+    <text class="box-title" x="546" y="446" fill="#1f1f1f">recovery</text>
+    <text class="box-text" x="546" y="468">floor minimum: untouched</text>
+    <text class="box-text" x="546" y="486">heat pump: full output</text>
+    <text class="box-text" x="546" y="504">to setpoint − 1 °F</text>
+  </g>
+
+  <!-- recovery -> assist -->
+  <path class="arrow" d="M710,470 L940,470 L940,222"/>
+  <text class="label halo" x="946" y="400" text-anchor="end">within 1 °F</text>
+  <text class="label halo" x="946" y="416" text-anchor="end">after 15 min</text>
+
+  <!-- notes -->
+  <text class="note" x="20" y="566">Up: one step at a time on shortfall, or the 2 °F shortcut to recovery from any stage.</text>
+  <text class="note" x="20" y="588">Down: one step at a time, recovery → assist → boost → release → radiant only. Boost skips release only when there is nothing to test.</text>
+  <text class="note" x="20" y="610">Every stage change resets the staging integrator to 0, except assist → boost (+30).</text>
+</svg>
+</body>
+</html>

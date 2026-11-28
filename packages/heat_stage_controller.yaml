@@ -23,6 +23,7 @@ input_select:
       - radiant_only
       - recovery
       - boost
+      - release
       - assist
   hsc_den_stage:
     name: "HSC Den Stage"
@@ -30,6 +31,7 @@ input_select:
       - radiant_only
       - recovery
       - boost
+      - release
       - assist
 
 input_datetime:
@@ -118,7 +120,7 @@ script:
         description: Zone id used in the helper names, e.g. living_room
         required: true
       stage:
-        description: radiant_only, recovery, boost or assist
+        description: radiant_only, release, boost, assist or recovery
         required: true
       integral:
         description: Integrator value to start the new stage with (default 0)
@@ -224,6 +226,12 @@ automation:
   #                 on room temperature (the tekmar's own floor control is
   #                 the inner loop). Heat pump is off. This is a long-lived
   #                 state.
+  #   release       Boost has gone 3 hours without a short reading. Find out
+  #                 whether the tekmar can hold the room on its own: step the
+  #                 floor minimum down 1 F every 30 minutes to 2 F under the
+  #                 floor reading, where the tekmar's floor loop adds nothing.
+  #                 If the room holds through the last step, hand over to
+  #                 radiant_only; if it reads short, go back to boost.
   #   assist        The radiant is not holding the room. The heat pump is armed
   #                 and follows the tekmar reading: a small call for heat while
   #                 the room reads short, satisfied otherwise. The floor
@@ -237,7 +245,8 @@ automation:
   # Escalation ladder (revision 5): radiant_only -> boost -> assist, one step
   # at a time on accumulated shortfall, with a shortcut to recovery from
   # any other stage on a 2 F gap. Coming down is one step at a time too:
-  # recovery -> assist -> boost -> radiant_only.
+  # recovery -> assist -> boost -> release -> radiant_only (revision 5.1).
+  # Boost skips release when it is plainly not holding the floor up.
   #
   # Two accumulators per zone are fed by the same error x minutes:
   #   floor level         the learned floor temperature that holds the room at
@@ -313,7 +322,8 @@ automation:
           floor_proportional_step: 1        # floor minimum nudge (F) while the room reads short or over
           floor_max_lead: 1                 # floor minimum is never more than this above the measured floor
           floor_max_lag: 2                  # ...or more than this below it
-          boost_release_minutes: 180        # boost may end after this long without a short reading
+          boost_release_minutes: 180        # boost ends after this long without a short reading (usually into release)
+          release_step_minutes: 30          # release lowers the floor minimum 1 F per this many minutes; also how long the last step is held
           offset_learning_rate: 0.05        # weight of a new reading in the offset average, per 5 minutes
           offset_max_deviation: 3           # ignore heat pump readings further than this from where we expect them
 
@@ -346,6 +356,7 @@ automation:
           floor_max_lead: 1
           floor_max_lag: 2
           boost_release_minutes: 180
+          release_step_minutes: 30
           offset_learning_rate: 0.05
           offset_max_deviation: 3
 
@@ -390,7 +401,7 @@ automation:
                   {{ radiant_mode not in unavailable_states
                      and heat_pump_mode not in unavailable_states
                      and floor_state not in unavailable_states
-                     and stage in ['radiant_only', 'recovery', 'boost', 'assist'] }}
+                     and stage in ['radiant_only', 'recovery', 'boost', 'release', 'assist'] }}
                 readings_valid: >-
                   {{ is_number(setpoint) and is_number(room_temp)
                      and is_number(floor_temp) and is_number(floor_cap)
@@ -528,6 +539,21 @@ automation:
                     # and it contributes nothing.
                     floor_upper_limit: "{{ [floor_temp + zone.floor_max_lead, floor_cap] | min }}"
                     floor_lower_limit: "{{ floor_temp - zone.floor_max_lag }}"
+
+                - variables:
+                    # Release (steps 7 and 8a) steps the floor minimum down
+                    # from where boost held it at setpoint: the learned level,
+                    # but no higher than the top of the window. Usually that
+                    # is the floor reading + 1, because the level carries the
+                    # tekmar floor loop's own droop.
+                    release_start: "{{ [floor_level, floor_upper_limit] | min | round(0) | int }}"
+
+                    # How long release takes: one release_step_minutes per
+                    # degree down to the bottom of the window, the last step
+                    # included. From floor + 1 that is three steps (floor,
+                    # floor - 1, floor - 2), 90 minutes.
+                    release_minutes_needed: >-
+                      {{ zone.release_step_minutes * (release_start - floor_lower_limit) }}
 
                 - variables:
                     # The radiant is "behind" when the floor is well under the
@@ -717,7 +743,7 @@ automation:
                 # -------------------------------------------------------------
                 - choose:
 
-                    # RADIANT ONLY, BOOST or ASSIST -> RECOVERY
+                    # RADIANT ONLY, RELEASE, BOOST or ASSIST -> RECOVERY
                     # The shortcut to the top of the ladder: the room is 2 F
                     # or more short, from a setpoint step (back from setback)
                     # or a drift the radiant cannot hold. From assist this
@@ -726,7 +752,7 @@ automation:
                     # small call. (In assist the heat pump is already in heat
                     # mode, so it may always start.)
                     - conditions:
-                        - "{{ stage in ['radiant_only', 'boost', 'assist'] }}"
+                        - "{{ stage in ['radiant_only', 'release', 'boost', 'assist'] }}"
                         - "{{ error >= zone.recovery_start_error }}"
                         - "{{ heat_pump_can_start }}"
                       sequence:
@@ -734,6 +760,22 @@ automation:
                           data:
                             zone_id: "{{ zone.id }}"
                             stage: recovery
+
+                    # RELEASE -> BOOST
+                    # The room read short with the floor support stepped down,
+                    # so the tekmar cannot hold it on its own. Back to boost
+                    # with the learned level as it was. The integrator starts
+                    # at 0, so the shortfall release itself caused does not
+                    # count toward the heat pump, and boost's settling time
+                    # keeps the level from learning from it.
+                    - conditions:
+                        - "{{ stage == 'release' }}"
+                        - "{{ error >= 1 }}"
+                      sequence:
+                        - action: script.hsc_set_stage
+                          data:
+                            zone_id: "{{ zone.id }}"
+                            stage: boost
 
                     # RADIANT ONLY -> BOOST
                     # Room has been persistently short on the tekmar's own
@@ -827,18 +869,50 @@ automation:
                             integral: "{{ zone.assist_carry_degree_minutes }}"
 
                     # BOOST -> RADIANT ONLY
-                    # The tekmar is doing well on its own: the room has not
-                    # read short for a long time, and the floor minimum is
-                    # under the measured floor, so it is not what is holding
-                    # the floor up. (If the room is fine BECAUSE the minimum is
-                    # holding the floor up, boost is doing its job and
-                    # continues.) The learned level starts afresh the next time
-                    # boost is entered.
+                    # The room has not read short for a long time, and boost
+                    # is plainly not what is holding the floor up: the room
+                    # reads over, or the floor is above the learned level.
+                    # Nothing to test, so skip release. The learned level
+                    # starts afresh the next time boost is entered.
                     - conditions:
                         - "{{ stage == 'boost' }}"
                         - "{{ error < 1 }}"
                         - "{{ minutes_since_last_short >= zone.boost_release_minutes }}"
-                        - "{{ floor_minimum_now < floor_temp }}"
+                        - or:
+                            - "{{ error <= -1 }}"
+                            - "{{ (floor_level | round(0)) < floor_temp }}"
+                      sequence:
+                        - action: script.hsc_set_stage
+                          data:
+                            zone_id: "{{ zone.id }}"
+                            stage: radiant_only
+
+                    # BOOST -> RELEASE
+                    # The room has not read short for a long time, but with
+                    # the floor held at the learned level that cannot tell
+                    # "the tekmar would hold it" from "boost is holding it":
+                    # in boost the floor follows the minimum. Release finds
+                    # out by stepping the floor support down (step 8a).
+                    - conditions:
+                        - "{{ stage == 'boost' }}"
+                        - "{{ error < 1 }}"
+                        - "{{ minutes_since_last_short >= zone.boost_release_minutes }}"
+                      sequence:
+                        - action: script.hsc_set_stage
+                          data:
+                            zone_id: "{{ zone.id }}"
+                            stage: release
+
+                    # RELEASE -> RADIANT ONLY
+                    # The floor minimum has stepped down to the bottom of the
+                    # window, where the tekmar's floor loop adds nothing, and
+                    # the room held through that last step. (Or the room reads
+                    # over: it has more heat than it needs.)
+                    - conditions:
+                        - "{{ stage == 'release' }}"
+                        - or:
+                            - "{{ minutes_in_stage >= release_minutes_needed }}"
+                            - "{{ error <= -1 }}"
                       sequence:
                         - action: script.hsc_set_stage
                           data:
@@ -852,6 +926,10 @@ automation:
                 # -------------------------------------------------------------
                 - variables:
                     stage: "{{ states(stage_entity) }}"
+                    minutes_in_stage: >-
+                      {% set since = states(stage_since_entity) %}
+                      {{ ((now() - (since | as_datetime | as_local)).total_seconds() / 60)
+                         if since not in unavailable_states else 9999 }}
                     heat_pump_offset: "{{ states(offset_entity) | float(0) }}"
                     integral: "{{ states(integral_entity) | float(0) }}"
                     floor_level: >-
@@ -870,6 +948,22 @@ automation:
                           data:
                             floor: "{{ zone.floor }}"
                             floor_minimum: 0
+
+                    # RELEASE: step the floor minimum down 1 F every
+                    # release_step_minutes, from where boost held it to the
+                    # bottom of the window (floor reading - 2). The first step
+                    # is taken on entry. One degree at a time keeps the
+                    # tekmar's floor loop modulating on the way down.
+                    - conditions:
+                        - "{{ stage == 'release' }}"
+                      sequence:
+                        - variables:
+                            release_steps_taken: "{{ (minutes_in_stage / zone.release_step_minutes) | int + 1 }}"
+                        - action: script.hsc_set_floor_minimum
+                          data:
+                            floor: "{{ zone.floor }}"
+                            floor_minimum: >-
+                              {{ [release_start - release_steps_taken, floor_lower_limit] | max | round(0) | int }}
 
                     # RECOVERY: leave the floor minimum exactly as it is.
                     - conditions:
@@ -969,7 +1063,7 @@ automation:
                               {{ ((heat_pump_reading - zone.assist_call_delta) if heat_pump_reading_trusted
                                   else (setpoint + heat_pump_offset - 2)) | round(0) | int }}
 
-                  # RADIANT ONLY or BOOST: heat pump is not needed
+                  # RADIANT ONLY, BOOST or RELEASE: heat pump is not needed
                   default:
                     - variables:
                         # 2 F of hysteresis so the heat pump does not flip

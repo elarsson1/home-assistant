@@ -136,8 +136,24 @@ def raise_after_assist(minute):
 
 RAISE_MINUTE = 2 * HOUR + 48  # 8 minutes after the 14:40 assist run ends
 
+
+def mild_raise(minute):
+    """07:00 start. Setpoint 65 F, raised to 67 F at 09:00 and left there.
+    Outdoors 47 F, 51 F by 15:00, 48 F by 23:00, 47 F by 07:00, 48 F by 13:00:
+    weather in which the tekmar holds 65 F on its own."""
+    outdoor = ramp(minute, [(0, 47), (8 * HOUR, 51), (16 * HOUR, 48), (24 * HOUR, 47), (30 * HOUR, 48)])
+    setpoint = 67 if minute >= 2 * HOUR else 65
+    return dict(outdoor=outdoor, setpoint=setpoint, gains=0)
+
+
+def quiet_45(minute):
+    """Noon start. Outdoors a steady 45 F, setpoint 68 F, no gains: weather in
+    which boost is doing real work, so release should fail."""
+    return dict(outdoor=45, setpoint=68, gains=0)
+
+
 SCENARIOS = [
-    Scenario("cold_front", 1, "One recovery, then assist carried the cold front: the recovery loop is gone",
+    Scenario("cold_front", 1, "Boost had let go before the front; the ladder climbed again as it arrived and assist carried the night",
              "Scenario 1 · 24 h from 16:00 · setpoint 68 °F · outdoors 47 °F falling to 27 °F",
              16, 24 * HOUR, cold_front, [(150, "cooking"), (360, "front arrives"), (900, "27 °F")]),
     Scenario("fireplace", 2, "Boost still released mid-fireplace; afterwards recovery handed straight to assist",
@@ -146,7 +162,7 @@ SCENARIOS = [
     Scenario("setback", 3, "After the setback, recovery handed to assist, which pushed the floor while the heat pump helped",
              "Scenario 3 · 24 h from 21:00 · setpoint 62 °F overnight, 68 °F day, 70 °F from 18:00",
              21, 24 * HOUR, setback_and_raise, [(90, "setback 62"), (570, "back to 68"), (1260, "raised to 70")]),
-    Scenario("mild_party", 4, "Boost released at 10:30; sun and party were left to the floor's heat",
+    Scenario("mild_party", 4, "Release handed over at 10:32; sun and party were left to the floor's heat",
              "Scenario 4 · 18 h from 06:00 · setpoint 68 °F · outdoors 38 °F to 56 °F",
              6, 18 * HOUR, mild_day_and_party, [(300, "sun"), (720, "party"), (960, "party ends")]),
     Scenario("deep_cold", 5, "With the floor capped, assist stayed armed from 20:50 on",
@@ -161,6 +177,12 @@ SCENARIOS = [
     Scenario("raise_after_assist", 8, "The raise waited out the heat pump's 15-minute off time, then recovery handed to assist",
              "Scenario 8 · 8 h from 12:00 · outdoors 40 °F · setpoint 68 then 70 °F",
              12, 8 * HOUR, raise_after_assist, [(RAISE_MINUTE, "raised to 70")]),
+    Scenario("mild_raise", 9, "Release handed back to the tekmar at 17:20; the cooler night brought boost back at 00:40",
+             "Scenario 9 · 30 h from 07:00 · setpoint 65 °F, 67 °F from 09:00 · outdoors 47 to 51 °F",
+             7, 30 * HOUR, mild_raise, [(2 * HOUR, "raised to 67")]),
+    Scenario("quiet_45", 10, "Release was tried at 17:05; the room read 67 fourteen minutes later and boost resumed",
+             "Scenario 10 · 10 h from noon · setpoint 68 °F · outdoors a steady 45 °F",
+             12, 10 * HOUR, quiet_45, []),
 ]
 
 

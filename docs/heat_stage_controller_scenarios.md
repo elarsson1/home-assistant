@@ -1,6 +1,6 @@
 # Heat stage controller: control logic explained with scenarios
 
-Companion to [heat_stage_controller_design.md](heat_stage_controller_design.md), covering revision 5 of the controller. Written 2026-11-27.
+Companion to [heat_stage_controller_design.md](heat_stage_controller_design.md), covering revision 5.1 of the controller. Written 2026-11-27, updated for revision 5.1 on 2026-11-28.
 
 Every number and chart here comes from a simulation: the package's logic ported line by line to Python and run against a two-node room and floor model of the Living Room tuned to the observations in the design doc. The simulator and the script that regenerates every chart live in [`tools/heat_stage_sim/`](../tools/heat_stage_sim/). Read the results as behavior, not as forecasts.
 
@@ -12,22 +12,26 @@ Within that ladder, the learned floor level is what lets the room sit at setpoin
 
 Revision 5 changed how recovery ends. Up to revision 4.1 recovery handed back to boost or radiant only with the staging integrator at 0. When the floor was behind the load, the room lost its degree again before assist could arm and went straight back into recovery: 19 times in a simulated cold front. Recovery now always hands off to assist, which finishes the gap on the tekmar reading, pushes the floor to the top of its window and keeps the heat pump armed until the room holds. Time 2 °F short fell sharply in every scenario where the floor falls behind, at the cost of more heat pump hours.
 
+Revision 5.1 changed how boost ends. Boost used to end only when the floor minimum was under the floor reading, which in boost happens only when the room reads over, so a boost with a well-learned level never ended, even in weather the tekmar handles alone. A new `release` stage now follows three quiet hours in boost: it steps the floor minimum down a degree every 30 minutes to 2 °F under the floor reading, where the tekmar's floor loop adds nothing, and hands over to radiant only if the room holds. If the room reads short, boost resumes with its level intact.
+
 Two things to know:
 
 1. The room is held in the bottom half of the setpoint band, about 67.5 °F against 68, because every decision runs on whole-degree readings.
-2. On a fireplace evening, boost still releases three hours after the last short reading while the room is warm, so the level it held is discarded. With the new hand-off the sag afterwards is caught by assist, so this no longer matters much.
+2. On a fireplace evening, boost still hands straight to radiant only three hours after the last short reading while the room is warm (the room reads over, so there is nothing to test), and the level it held is discarded. With the new hand-off the sag afterwards is caught by assist, so this no longer matters much.
 
 ## The control structure
 
 ![Control structure: Home Assistant supervisor with staging integrator, stage machine and floor loop above the tekmar and the heat pump](images/heat_stage_controller/control_structure.png)
 
-The tekmar keeps its own two proportional loops; Home Assistant only moves the floor minimum (the setpoint of the tekmar's floor loop) and the heat pump's mode and setpoint. Living Room and Den run the same logic.
+The tekmar keeps its own two proportional loops; Home Assistant only moves the floor minimum (the setpoint of the tekmar's floor loop) and the Mitsubishi's mode and setpoint. Living Room and Den run the same logic.
 
-## The four stages
+**The equipment.** The radiant floor is a Navien NFC boiler, monitored through NaviLink, feeding two zones, each run by a tekmar 561 thermostat with a room sensor and a floor sensor; "the tekmar" below means a zone's 561 and its floor. The heat pump is a Mitsubishi Smart Multi Hyper-Heat system with four indoor heads. The Living Room and Den heads, MLZ-KP one-way ceiling cassettes, are the ones controlled here, each through a Kumo Cloud Wi-Fi module and with an MHK2 wireless wall thermostat as its room sensor; "the Mitsubishi", or the heat pump, means the zone's head. The design doc describes the equipment in section 1.
 
-![Revision 5 stage machine: radiant only, boost, assist and recovery with their transitions](images/heat_stage_controller/stage_machine.png)
+## The five stages
 
-Rules are checked in order on every run and the first match wins. "Short" means the tekmar reads 1 °F or more below setpoint. The 2 °F shortcut to recovery applies from every other stage, provided the heat pump has been off 15 minutes or is already in heat mode (resting, or running in assist). The colors are the same in every scenario chart below: grey radiant only, blue boost, orange assist, green recovery.
+![Revision 5.1 stage machine: radiant only, release, boost, assist and recovery with their transitions](images/heat_stage_controller/stage_machine.png)
+
+Rules are checked in order on every run and the first match wins. "Short" means the tekmar reads 1 °F or more below setpoint. The 2 °F shortcut to recovery applies from every other stage, provided the heat pump has been off 15 minutes or is already in heat mode (resting, or running in assist). The colors are the same in every scenario chart below: grey radiant only, purple release, blue boost, orange assist, green recovery.
 
 ## How the floor minimum is set
 
@@ -47,6 +51,8 @@ Then the result is clipped to a window around the floor reading and rounded to a
 | 2 °F or more over | floor reading − 2 (stop holding the floor) |
 
 **In assist**, the radiant is behind by definition, so the floor minimum is held at the top of the window (floor reading + 1) unless the room reads over. The level stays frozen and is raised to the floor reading, if it is below it, when assist hands back to boost. **In recovery** the floor minimum is left as it is, and **in radiant only** it is always 0.
+
+**In release** the floor minimum steps down 1 °F every 30 minutes, from where boost held it at setpoint (the level, no higher than floor + 1) to floor − 2, the first step on entry. Boost usually holds the minimum at floor + 1, so release usually takes three steps and 90 minutes. The level does not learn in release.
 
 ![tekmar floor-loop duty against floor minimum minus floor reading](images/heat_stage_controller/floor_loop_duty.png)
 
@@ -81,7 +87,7 @@ Besides learning, the level is set in three places: to the floor reading on ente
 
 ## What the integral adds: a steady 45 °F day
 
-With the learned level the floor minimum sits still at 82 °F all day; with the 1 °F nudge alone it changes 62 times in 12 hours, following the reading, and the room spends almost half the time reading short.
+With the learned level the floor minimum sits still at 82 °F all day, apart from one release attempt that boost cancels after 14 minutes; with the 1 °F nudge alone it changes 93 times in 12 hours, following the reading, and the room spends almost half the time reading short.
 
 Three controllers were run against the same room: the tekmar alone (controller disabled), a nudge-only version where the floor minimum is built on the floor reading with no stored level, and the controller as written.
 
@@ -130,23 +136,48 @@ What changed, and why:
 
 The room is held instead of sitting 1 to 2 °F short, and that costs heat pump hours: 45 to 60% more in the cold front and the setback, where gas would have been the cheaper heat.
 
+## Revision 5.1 against revision 5
+
+Scenarios 2, 3 and 5 to 8 are identical in both revisions: boost there either ends with the room reading over or never goes three hours without a short reading. The differences:
+
+| Scenario | Revision | Reads setpoint | Reads short | 2 °F short | Heat pump off → heat | Heat pump full-load hours | Stage changes | Hours in boost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1. Cold front | 5 → 5.1 | 67% → 68% | 33% → 32% | 3% → 2% | 5 → 5 | 4.0 → 4.1 | 14 → 12 | 5.9 → 2.9 |
+| 4. Mild day and party | 5 → 5.1 | 96% → 95% | 4% → 5% | 0% → 0% | 1 → 1 | 0.1 → 0.1 | 3 → 4 | 4.2 → 3.3 |
+| 9. Mild day, 2 °F raise | 5 → 5.1 | 91% → 85% | 9% → 15% | 0% → 0% | 1 → 1 | 0.3 → 0.3 | 3 → 7 | 27.3 → 17.0 |
+| 10. Release tried at 45 °F | 5 → 5.1 | 82% → 82% | 18% → 18% | 0% → 0% | 1 → 1 | 0.0 → 0.0 | 2 → 4 | 9.7 → 9.4 |
+
+The steady cases show what the change is for, and what it costs. 48 hours each, after a warm-up:
+
+| Case | Revision | Hours in boost | Reads short | Mean shortfall °F | Releases tried | Back to boost | Radiant only reached | Heat pump starts |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 65 °F at 48.5 °F, from a cool floor | 5 → 5.1 | 46.5 → 7.5 | 7% → 7% | −0.02 → 0.02 | 0 → 1 | 0 → 0 | 0 → 1 | 1 → 1 |
+| 65 °F at 44 °F | 5 → 5.1 | 48.0 → 0.0 | 0% → 0% | 0.21 → 0.21 | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 |
+| 68 °F at 47 °F | 5 → 5.1 | 48.0 → 23.7 | 0% → 14% | 0.10 → 0.37 | 0 → 2 | 0 → 0 | 0 → 2 | 0 → 0 |
+| 68 °F at 45 °F | 5 → 5.1 | 46.3 → 44.4 | 22% → 23% | 0.39 → 0.40 | 0 → 4 | 0 → 4 | 0 → 0 | 5 → 6 |
+| 68 °F at 44 °F | 5 → 5.1 | 42.1 → 42.2 | 34% → 34% | 0.42 → 0.42 | 0 → 1 | 0 → 1 | 0 → 0 | 17 → 17 |
+
+- **Where boost was doing nothing** (65 °F at 48.5 °F and at 44 °F), revision 5 held boost for the whole run, with the floor and room where the tekmar alone puts them. Revision 5.1 hands over, with the same room temperature. (At 44 °F release ran in the warm-up, so the run starts and stays in radiant only.)
+- **At the boundary** (68 °F at 47 °F), boost was quietly trimming the tekmar's droop: 0.10 °F under setpoint on average against 0.37 °F, invisible on the whole-degree reading most of the time. Release hands over, and the room reads 67 14% of the time instead of never.
+- **Below the boundary** (45 °F and 44 °F), release is tried and fails within minutes to an hour. The extra heat pump start at 45 °F falls at the end of the 48 hours; over five days both revisions start the heat pump 15 times.
+
 ## Scenario 1: a cold front overnight
 
-When the outdoor temperature fell 20 °F overnight, one recovery handed to assist, and boost and assist took turns until the heat pump settled into a long assist; the recovery loop of revision 4.1 is gone.
+At 47 °F the tekmar held the room alone, so boost had already handed over before the front; as it arrived the ladder climbed back up, two drifts went to recovery and on to assist, and assist carried the coldest hours.
 
 ![Scenario 1: cold front](images/heat_stage_controller/scenario_1_cold_front.png)
 
 Conditions: 16:00 to 16:00, setpoint 68 °F. Outdoors 47 °F until 22:00, falling to 27 °F by 07:00, back to 35 °F by 16:00. Two people home 18:00 to 23:00, cooking 18:30 to 19:30.
 
-1. **16:00, boost.** Carried over from the previous day with a learned level of 81 °F and the floor at 80.
-2. **18:45, boost → radiant only.** Cooking takes the room to 69. With the room over, the minimum drops under the floor reading, and it has been more than 3 hours since the last short reading, so boost releases. Over the evening the staging integrator runs down to its −30 floor.
-3. **00:20, radiant only → boost.** The room reads 67 and the integrator climbs from −30 to +30. The level restarts at the floor reading, 79 °F.
-4. **00:35, boost → recovery → assist.** The room reads 66 and recovery starts the heat pump. At 01:00 it is within 1 °F and hands off to assist, which finishes the gap and pushes the floor to the top of its window.
-5. **01:25 to 03:15, boost ⇄ assist.** Twice assist hands back after 20 minutes without a short reading; each time the level is raised to the floor reading, and with the integrator carried at +30 the room's next sag re-arms assist in about 40 minutes.
-6. **03:15 to 11:20, assist holds.** The room reads short again within every 20-minute hold, so assist simply stays armed for eight hours. The floor climbs from 80 to 83 under the top-of-window minimum.
-7. **11:55, one more shortcut.** Thirty-five minutes after assist hands back, the room drops 2 °F and recovery fires once more, handing to assist at 12:22. This is the ladder working as intended: a fast drop goes to the top, and the hand-off brings it straight back to assist.
+1. **16:00, radiant only.** In the 47 °F lead-in, boost went quiet, release stepped the floor support away, and the room held (release ended an hour before the scenario starts), so the scenario starts on the tekmar's own control with the floor at 80. (Revision 5 started this scenario still in boost.)
+2. **18:30 to 19:30, cooking.** The room reaches 69, and over the evening the staging integrator runs down to its −30 floor.
+3. **00:10, radiant only → boost.** Outdoors is down to 41 °F. The room reads 67 and the integrator climbs from −30 to +30. The level starts at the floor reading, 79 °F.
+4. **00:28, boost → recovery → assist.** The room reads 66 and recovery starts the heat pump. At 00:45 it is within 1 °F and hands off to assist, which finishes the gap and pushes the floor to the top of its window.
+5. **01:10 to 02:20, boost ⇄ assist.** Each hand-back raises the level to the floor reading (80 °F by 02:20), and with the integrator carried at +30 the room's next sag re-arms assist in about 40 minutes.
+6. **02:59, a second drift to recovery.** The front is arriving faster than the floor can follow. The integrator is at 56, just short of the 60 that arms assist, when the room reads 66, so the shortcut fires first. Recovery hands to assist at 03:22.
+7. **04:25 to 15:05, assist holds.** The room reads short again within every 20-minute hold, so assist stays armed for over ten hours. The floor climbs from 81 to 83 under the top-of-window minimum.
 
-Over the 24 hours the room read setpoint 67% of the time (32% in revision 4.1) and was 2 °F short 3% of the time (21%). The heat pump changed from off to heat 5 times (19) and ran 4.0 full-load hours (2.5).
+Over the 24 hours the room read setpoint 68% of the time (67% in revision 5, 32% in revision 4.1) and was 2 °F short 2% of the time (3%, 21%). The heat pump changed from off to heat 5 times (5, 19) and ran 4.1 full-load hours (4.0, 2.5).
 
 ## Scenario 2: a fireplace evening
 
@@ -158,7 +189,7 @@ Conditions: 14:00 to 04:00, setpoint 68 °F, outdoors 44 °F easing to 39 °F. T
 
 1. **14:00 to 19:00, boost.** The level is 82 °F, the floor 81, the minimum 82. One short assist at 16:35.
 2. **19:00 to 20:45, fireplace.** The room passes through 69 (1 °F over: the minimum is capped at floor − 1, and the level trims a little) and reaches 71 to 72 (2 °F or more over: the minimum goes to floor − 2 and stops holding). The level holds at about 81.8. The floor cools from 81 to 79.
-3. **21:25, boost → radiant only.** Three hours after the last short reading, with the minimum under the floor, boost releases while the room still reads 71.
+3. **21:25, boost → radiant only.** Three hours after the last short reading, with the room still reading 71, boost hands straight to radiant only: the room reads over, so release has nothing to test.
 4. **00:20, radiant only → recovery → assist.** The room has fallen to 66. Recovery runs for 25 minutes and hands to assist, which seeds the level from the floor reading (80 °F) because no floor minimum was in use. From 01:15 boost and assist take turns while the floor recovers.
 
 Revision 4 reasoned that a fireplace evening would not last long enough to exit boost. The release clock counts from the last short reading, so any excursion that keeps the room at or over setpoint for 3 hours ends boost. Pausing the clock during the excursion was tried; with the new hand-off it no longer improved the outcome, because the sag after the fireplace is caught by assist either way.
@@ -171,7 +202,7 @@ After the setback, recovery handed to assist, which held the room while the floo
 
 Conditions: 21:00 to 21:00. Setpoint 68 °F, 62 °F from 22:30 to 06:30, raised to 70 °F at 18:00. Outdoors 38 °F, 33 °F at dawn, 41 °F in the afternoon. One person up 06:30 to 08:00, two home from 17:00.
 
-1. **22:30, setpoint 68 → 62.** The room is 6 °F over, so the minimum goes to floor − 2 and the floor coasts down. Boost releases at 01:30. Stored heat in the floor keeps the room above 62 until about 05:00.
+1. **22:30, setpoint 68 → 62.** The room is 6 °F over, so the minimum goes to floor − 2 and the floor coasts down. Boost hands straight to radiant only at 01:30, three hours after the last short reading. Stored heat in the floor keeps the room above 62 until about 05:00.
 2. **06:30, setpoint 62 → 68, radiant only → recovery.** The room reads 61. The heat pump runs at full output and the room is within 1 °F at 07:22.
 3. **07:22 to 09:25, assist.** Recovery hands to assist, which seeds the level at the floor reading (78 °F) and holds the floor minimum at floor + 1. The room first reads 68 at 07:31; the floor climbs to 79.
 4. **09:25 to 18:00, boost ⇄ assist.** Each hand-back raises the level to the floor reading, and the floor climbs from 79 to 81 as boost and assist alternate. Revision 4.1 spent this morning cycling between radiant only and recovery.
@@ -181,16 +212,17 @@ The cost: the heat pump ran 3.2 full-load hours against 2.2 in revision 4.1, and
 
 ## Scenario 4: a mild sunny day and a dinner party
 
-As the day warmed, boost released to radiant only at 10:30; from then on the controller wrote nothing while sun and a party pushed the room to 73 °F, because a floor that is already warm cannot be cooled.
+As the day warmed, release began stepping the floor support down at 09:40 and handed over at 10:32; from then on the controller wrote nothing while sun and a party pushed the room to 73 °F, because a floor that is already warm cannot be cooled.
 
 ![Scenario 4: mild sunny day and dinner party](images/heat_stage_controller/scenario_4_mild_party.png)
 
 Conditions: 06:00 to midnight, setpoint 68 °F. Outdoors 38 °F at dawn, 55 °F by 14:00, 44 °F at midnight. Sun through the windows 11:00 to 16:00. Dinner party 18:00 to 22:00 with eight people and cooking.
 
-1. **06:00 to 10:30, boost.** After a cold night the level is 84 °F and the floor 83. One short assist at 06:40.
-2. **10:30, boost → radiant only.** The room reads 69, the minimum is under the floor reading, and three hours have passed since the last short reading.
-3. **11:00 to 22:00, sun and party.** The room rises to about 73 °F with the tekmar at 0%. The floor coasts down, releasing stored heat for hours. The staging integrator sits at its −30 floor.
-4. **Midnight.** The room is back to reading 67, still radiant only.
+1. **06:00 to 09:40, boost.** After a cold night the level is 84 °F and the floor 83. One short assist at 06:40.
+2. **09:40, boost → release.** Three hours after the last short reading, with the room at setpoint, release steps the minimum from 84 to 83, and to 82 at 10:10.
+3. **10:32, release → radiant only.** The warming room reads 69, which ends release at once. Revision 5 released at 10:30 on the same reading.
+4. **11:00 to 22:00, sun and party.** The room rises to about 73 °F with the tekmar at 0%. The floor coasts down, releasing stored heat for hours. The staging integrator sits at its −30 floor.
+5. **Midnight.** The room is back to reading 67, still radiant only.
 
 The overshoot is the floor's stored heat, not the controller: the floor minimum was released before the sun arrived. Only a lower floor ahead of a forecast warm afternoon would avoid it.
 
@@ -219,7 +251,7 @@ Conditions: 10:00 to midnight. Away setback at 60 °F for two days, setpoint bac
 2. **15:45, recovery → assist.** The level is seeded at the floor reading, 68 °F, and the floor minimum goes to the top of the window. The room reads 68 at 15:55.
 3. **16:10 to midnight, boost ⇄ assist.** Three more assists of about 30 minutes each. The floor climbs from 68 to 75 °F, about a degree an hour: at mild outdoor temperatures the Navien's outdoor reset gives low supply water, so the floor recovers slowly. Each hand-back raises the level to the floor reading.
 
-The floor needs about 79 °F to hold 68 on its own at these temperatures, so radiant only is not reached by midnight; at a degree an hour it would follow the next morning, three hours after the last short reading. This is the slow de-escalation the ladder implies: the heat pump covers the gap in short runs while the radiant catches up, and the floor minimum stays managed until the tekmar can manage alone.
+The floor needs about 79 °F to hold 68 on its own at these temperatures, so radiant only is not reached by midnight; at a degree an hour it would follow the next morning, through release once boost has been quiet for three hours. This is the slow de-escalation the ladder implies: the heat pump covers the gap in short runs while the radiant catches up, and the floor minimum stays managed until the tekmar can manage alone.
 
 ## Scenario 7: a setback during a cold snap
 
@@ -251,19 +283,58 @@ Conditions: noon to 20:00, outdoors 40 °F, setpoint 68 °F raised to 70 °F at 
 
 The minimum off time delays the response by up to 15 minutes. That is the price of protecting the heat pump from short cycling, and it applies equally to any stage that starts the heat pump.
 
+## Scenario 9: a mild day with the setpoint raised 2 °F
+
+In weather the tekmar handles alone, a 2 °F raise went through recovery and assist to boost; release handed back to the tekmar in the warm afternoon, and the cooler night brought boost back.
+
+![Scenario 9: mild day with a 2 F raise](images/heat_stage_controller/scenario_9_mild_raise.png)
+
+Conditions: 07:00 to 13:00 the next day. Setpoint 65 °F, raised to 67 °F at 09:00 and left there. Outdoors 47 °F, 51 °F by 15:00, 48 °F by 23:00, 47 °F by 07:00. No internal gains. These are close to the Living Room's conditions on 2026-11-27 and 28, when the tekmar held 65 °F on its own for a day.
+
+1. **07:00 to 09:00, radiant only.** The tekmar holds 65 with the floor at 76.
+2. **09:00, setpoint 65 → 67.** The room is 2 °F short: recovery, then assist at 09:15 (the level seeded at 76 °F), then boost at 09:40.
+3. **11:00 to 12:50, boost.** The room reads 66 on and off, and the level learns up to 77.9 °F; the integrator peaks at 54, short of assist.
+4. **15:50 to 17:20, release.** Three hours after the last short reading. The minimum steps from 78 (floor + 1) to 77, 76 and 75 (floor − 2) at 30-minute intervals, while the floor reading stays at 77 to 78: the tekmar is holding the floor itself. The room holds through the last step, and release hands to radiant only at 17:20.
+5. **17:20 to 00:40, radiant only.** As the evening cools, the room drifts from 67.2 to 66.5 and from 22:31 flickers between 66 and 67. The integrator reaches +30 at 00:40 and boost returns, with the level starting at the floor reading, 78 °F.
+6. **11:30 the next day, release again** as the morning warms; it hands over at 13:00.
+
+Revision 5 stayed in boost from 09:40 to the end. The room read short 9% of the time there and 15% in revision 5.1: the extra is the two hours before 00:40, while radiant only waited for +30 degree-minutes. Release answers whether the tekmar can hold the room now, not whether it will tonight.
+
+The release itself, 12:00 to 19:00, against the floor minimum revision 5 would have held:
+
+![Release in scenario 9: the floor minimum steps down to floor - 2 while the floor reading stays put](images/heat_stage_controller/release_test.png)
+
+## Scenario 10: release tried on a 45 °F afternoon
+
+At 45 °F boost is doing real work, so release failed: the room read 67 fourteen minutes in, and boost resumed with its level intact.
+
+![Scenario 10: release tried at 45 F](images/heat_stage_controller/scenario_10_quiet_45.png)
+
+Conditions: noon to 22:00, setpoint 68 °F, outdoors a steady 45 °F, no gains.
+
+1. **12:00 to 17:05, boost.** The level is 82 °F and the floor 81, so the minimum sits at 82 (floor + 1). One short assist at 14:05.
+2. **17:05, boost → release.** Three hours after the last short reading. The minimum steps from 82 to 81.
+3. **17:19, release → boost.** The room, sitting at 67.6 °F just above where the reading turns, reads 67. Boost resumes with the level at 82 and the integrator at 0, and the minimum goes back to 82, the top of the window. Boost's 45-minute settling time keeps the level from learning from the shortfall release caused.
+
+The failed attempt cost nothing measurable: the room read setpoint 82% of the time in both revisions, with one heat pump start each. Over five simulated days at 45 °F, release was tried six times and failed six times, with 15 heat pump starts in both revisions.
+
 ## Which scenario shows what
 
 | Transition or behavior | Where to see it |
 | --- | --- |
-| radiant only → boost (integrator +30, level reset to floor reading) | Scenario 1 at 00:20 |
-| radiant only → recovery (2 °F gap) | Scenario 3 at 06:30, Scenario 6 at 15:00, Scenario 2 at 00:20 |
-| boost → recovery (2 °F gap) | Scenario 3 at 18:00 (setpoint raise); Scenario 1 at 00:35 and 11:55 (drift); Scenario 8 at 14:55 (after the minimum off time) |
-| recovery → assist, level seeded from the floor reading | Scenario 3 at 07:22, Scenario 6 at 15:45 |
-| recovery → assist, level kept | Scenario 3 at 18:15, Scenario 1 at 01:00 |
-| boost → assist (integrator +60, room short) | Scenario 5 at 12:40, Scenario 1 at 02:05 |
+| radiant only → boost (integrator +30, level reset to floor reading) | Scenario 1 at 00:10, Scenario 9 at 00:40 |
+| radiant only → recovery (2 °F gap) | Scenario 3 at 06:30, Scenario 6 at 15:00, Scenario 9 at 09:00, Scenario 2 at 00:20 |
+| boost → recovery (2 °F gap) | Scenario 3 at 18:00 (setpoint raise); Scenario 1 at 00:28 and 02:59 (drift); Scenario 8 at 14:55 (after the minimum off time) |
+| recovery → assist, level seeded from the floor reading | Scenario 3 at 07:22, Scenario 6 at 15:45, Scenario 9 at 09:15 |
+| recovery → assist, level kept | Scenario 3 at 18:15, Scenario 1 at 00:45 |
+| boost → assist (integrator +60, room short) | Scenario 5 at 12:40, Scenario 1 at 01:50 |
 | assist → boost (carry +30, level raised to floor) | Scenario 6, four times; Scenario 3, six times |
-| assist held while the radiant is maxed out | Scenario 5 from 20:50, Scenario 1 from 03:15 |
-| boost → radiant only (3 h not short, minimum under floor) | Scenario 4 at 10:30, Scenario 2 at 21:25, Scenario 3 at 01:30 |
+| assist held while the radiant is maxed out | Scenario 5 from 20:50, Scenario 1 from 04:25 |
+| boost → radiant only (3 h not short, room reads over) | Scenario 2 at 21:25, Scenario 3 at 01:30 |
+| boost → release (3 h not short, room at setpoint) | Scenario 9 at 15:50, Scenario 4 at 09:40, Scenario 10 at 17:05 |
+| release → radiant only (room held through the last step) | Scenario 9 at 17:20 |
+| release → radiant only (room reads over) | Scenario 4 at 10:32 |
+| release → boost (room reads short) | Scenario 10 at 17:19 |
 | Floor minimum at the top of the window during assist | Every assist period |
 | Level learning upward in boost | Scenario 3 in the afternoon, Scenario 6 |
 | Floor minimum stops holding at 2 °F over | Scenario 2 during the fireplace, Scenario 3 after the setback |
@@ -272,6 +343,7 @@ The minimum off time delays the response by up to 15 minutes. That is the price 
 
 ## What to watch
 
+- **Release at the boundary.** In weather the tekmar can only just handle, release hands over when the room holds at that moment, and when the load comes back (a cooler night) radiant only waits for +30 degree-minutes before boost returns, as in scenario 9. If the room reads short noticeably more often after release, lengthen `boost_release_minutes` or `release_step_minutes`. In colder weather release is tried and fails within minutes, which costs little (scenario 10).
 - **Long assists.** Assist now runs for hours after a setback and through cold nights, with the floor minimum at floor + 1. Whether that overshoots once the heat pump stops has not been seen live.
 - **Heat pump hours.** The room is held instead of sitting short, so the heat pump runs more: 45 to 60% more in the cold front and the setback. `assist_start_degree_minutes` still sets how readily boost escalates; `assist_hold_minutes` sets how long assist stays armed.
 - **The shortcut from assist.** The simulator cannot show what it gains, because its heat pump already runs at full output on assist's 1 °F call. Watch how fast a setpoint step made during assist closes, compared with one made from boost.
@@ -283,7 +355,7 @@ The minimum off time delays the response by up to 15 minutes. That is the price 
 
 The controller is the package's automation (steps 3 to 8) ported line by line to Python; the house is a two-node model of the Living Room tuned to the observations in the design doc, so the controller's behavior is exact and the room's is approximate.
 
-**Controller.** Every stage rule, the level and integrator updates, the window, the heat pump setpoints and the offset learning are as written in [`packages/heat_stage_controller.yaml`](../packages/heat_stage_controller.yaml), with the default Living Room tunables. It runs on every change of the tekmar reading, on every setpoint change, and on the 5-minute tick, and integrates the error from before the change exactly as the automation does. Each run starts from a 36-hour warm-up. Revision 4.1 can still be run for comparison (`revision="4.1"`).
+**Controller.** Every stage rule, the level and integrator updates, the window, the heat pump setpoints and the offset learning are as written in [`packages/heat_stage_controller.yaml`](../packages/heat_stage_controller.yaml), with the default Living Room tunables. It runs on every change of the tekmar reading, on every setpoint change, and on the 5-minute tick, and integrates the error from before the change exactly as the automation does. Each run starts from a 36-hour warm-up. Revisions 5 and 4.1 can still be run for comparison (`revision="5"`, `revision="4.1"`).
 
 **Room and floor.** In units where 1 is the room's heat loss per °F of room-to-outdoor difference:
 
@@ -307,4 +379,4 @@ The controller is the package's automation (steps 3 to 8) ported line by line to
 
 **Limits.** One room node, so no wall mass; the tekmar reading equals the room temperature, so the extra swing seen at the thermostat is not modeled; the sun is a simple bump; the Den is not simulated. The results show how the rules interact, not how many minutes a real recovery will take.
 
-To regenerate the charts and tables: `python3 tools/heat_stage_sim/make_report.py` from the repo root (see the simulator's [README](../tools/heat_stage_sim/README.md)).
+To regenerate the charts and tables: `python3 tools/heat_stage_sim/make_report.py` from the repo root (see the simulator's [README](../tools/heat_stage_sim/README.md)). The stage diagram is drawn from [`tools/heat_stage_sim/stage_machine.html`](../tools/heat_stage_sim/stage_machine.html).
