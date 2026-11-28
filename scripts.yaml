@@ -159,6 +159,12 @@ hvac_enable_preset:
         state: "{{ states(unit) }}"
     # only continue if we are heating or cooling
     - condition: "{{ state in ('heat', 'cool') }}"
+    # skip Living_Room / Den heat pumps in heat mode when the Heat Stage
+    # Controller owns that zone; otherwise we just fight the HSC setpoints
+    - condition: >
+        {{ not (zone | lower in ('living_room', 'den')
+                and state == 'heat'
+                and is_state('input_boolean.hsc_' ~ (zone | lower) ~ '_enabled', 'on')) }}
     # get target temp value
     - variables:
         temp: "{{ states('input_number.hvac_' + zone + '_' + preset + '_' + state) }}"
