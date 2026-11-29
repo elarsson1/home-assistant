@@ -3,8 +3,8 @@
 Two parts:
 
 * HeatStageController: a line-by-line port of steps 3 to 8 of the controller
-  automation, revision 5.1, with the Living Room tunables. revision="5" and
-  revision="4.1" run earlier logic, for comparison.
+  automation, revision 5.2, with the Living Room tunables. revision="5.1",
+  "5" and "4.1" run earlier logic, for comparison.
 
 * RoomModel: a simplified two-node model of the Living Room (floor and room
   air) plus the tekmar 561, the boiler supply and the heat pump. It is tuned
@@ -17,7 +17,7 @@ minute. Temperatures are in degrees F, time in minutes.
 import math
 import random
 
-# Living Room tunables, as at the top of the controller automation (revision 5.1).
+# Living Room tunables, as at the top of the controller automation (revision 5.2).
 DEFAULT_TUNABLES = dict(
     freeze_protect_outdoor_temp=20,
     rest_droop=3,
@@ -38,20 +38,24 @@ DEFAULT_TUNABLES = dict(
     learning_shortfall_weight=0.5,
     floor_stop_holding_error=2,
     floor_proportional_step=1,
-    floor_max_lead=1,
+    floor_max_lead=2,
     floor_max_lag=2,
     boost_release_minutes=180,
     release_step_minutes=30,
+    assist_floor_lead=1,
     offset_learning_rate=0.05,
     offset_max_deviation=3,
 )
 
 # Tunables that differed in earlier revisions
 REVISION_TUNABLES = {
-    "5.1": {},
-    "5": {},
-    "4.1": {"rest_droop": 2, "freeze_protect_outdoor_temp": 30},
+    "5.2": {},
+    "5.1": {"floor_max_lead": 1},
+    "5": {"floor_max_lead": 1},
+    "4.1": {"rest_droop": 2, "freeze_protect_outdoor_temp": 30, "floor_max_lead": 1},
 }
+LADDER_REVISIONS = ("5", "5.1", "5.2")     # recovery hands off to assist, and so on
+RELEASE_REVISIONS = ("5.1", "5.2")         # boost ends through the release stage
 
 FLOOR_SENSOR_CAP = 85  # tekmar floor sensor cap, max_temp of the _floor entity
 
@@ -64,7 +68,7 @@ def round_like_jinja(value):
 class HeatStageController:
     """State and logic of one zone of the heat stage controller."""
 
-    def __init__(self, mode="full", tunables=None, revision="5.1"):
+    def __init__(self, mode="full", tunables=None, revision="5.2"):
         # mode "full": the controller as written
         # mode "nudge_only": no stored level; the floor minimum is built on
         #     the floor reading (floor reading + nudge, same window)
@@ -207,7 +211,7 @@ class HeatStageController:
         # ---- 7. Stage transitions (first match wins) ----
         recovery_done = (stage == "recovery" and error <= tun["recovery_stop_error"]
                          and minutes_in_stage >= tun["min_minutes_recovery"])
-        if self.revision == "5.1":
+        if self.revision in RELEASE_REVISIONS:
             shortcut_stages = ("radiant_only", "boost", "assist", "release")
         elif self.revision == "5":
             shortcut_stages = ("radiant_only", "boost", "assist")
@@ -228,7 +232,7 @@ class HeatStageController:
             if self.mode == "full":
                 self.learned_floor_level = float(floor_temp)
             self.set_stage(minute, "boost")
-        elif recovery_done and self.revision in ("5", "5.1"):
+        elif recovery_done and self.revision in LADDER_REVISIONS:
             # Revision 5: recovery always hands off to assist. With no floor
             # minimum in use (recovery came from radiant only) the stored
             # level is stale, so start it from the floor reading.
@@ -246,18 +250,18 @@ class HeatStageController:
             self.set_stage(minute, "assist")
         elif (stage == "assist" and error < 1
               and minutes_since_last_short >= tun["assist_hold_minutes"]):
-            if self.revision in ("5", "5.1") and self.mode == "full":
+            if self.revision in LADDER_REVISIONS and self.mode == "full":
                 # The floor rose while the heat pump ran: start boost with the
                 # level at least at the floor reading.
                 self.learned_floor_level = float(max(self.learned_floor_level, floor_temp))
             self.set_stage(minute, "boost", tun["assist_carry_degree_minutes"])
-        elif (stage == "boost" and error < 1 and self.revision == "5.1"
+        elif (stage == "boost" and error < 1 and self.revision in RELEASE_REVISIONS
               and minutes_since_last_short >= tun["boost_release_minutes"]
               and (error <= -1 or round_like_jinja(floor_level) < floor_temp)):
             # Revision 5.1: boost is not holding the floor up (the room reads
             # over, or the floor is above the learned level), so release at once.
             self.set_stage(minute, "radiant_only")
-        elif (stage == "boost" and error < 1 and self.revision == "5.1"
+        elif (stage == "boost" and error < 1 and self.revision in RELEASE_REVISIONS
               and minutes_since_last_short >= tun["boost_release_minutes"]):
             # Revision 5.1: quiet for 3 hours; find out whether the tekmar can
             # hold the room alone.
@@ -267,7 +271,7 @@ class HeatStageController:
             # Revision 5.1: the steps reached the bottom of the window and the
             # room held for the last one (or it reads over).
             self.set_stage(minute, "radiant_only")
-        elif (stage == "boost" and error < 1 and self.revision != "5.1"
+        elif (stage == "boost" and error < 1 and self.revision not in RELEASE_REVISIONS
               and minutes_since_last_short >= tun["boost_release_minutes"]
               and floor_minimum_now < floor_temp):
             self.set_stage(minute, "radiant_only")
@@ -281,10 +285,13 @@ class HeatStageController:
             floor_level = self.learned_floor_level if self.learned_floor_level > 0 else floor_temp
 
         # 8a. Floor minimum
-        if stage == "assist" and self.revision in ("5", "5.1") and error > -1:
+        if stage == "assist" and self.revision in LADDER_REVISIONS and error > -1:
             # Revision 5: the radiant is behind while the heat pump assists,
             # so push it: top of the window unless the room reads over.
-            devices.floor_minimum = round_like_jinja(floor_upper_limit)
+            # (Revisions 5 and 5.1 held the top of the window, floor + 1 with
+            # floor_max_lead 1. Revision 5.2 widens the window to floor + 2 and
+            # pins assist at floor + assist_floor_lead.)
+            devices.floor_minimum = round_like_jinja(min(floor_temp + tun["assist_floor_lead"], floor_cap))
         elif stage == "radiant_only":
             devices.floor_minimum = 0
         elif stage == "release":
@@ -478,7 +485,7 @@ class RoomModel:
 
 
 def simulate(schedule, minutes, mode="full", warmup_minutes=36 * 60, initial=(68, 80),
-             seed=1, tunables=None, revision="5.1"):
+             seed=1, tunables=None, revision="5.2"):
     """Run the controller against the room model.
 
     schedule(minute) returns dict(outdoor=..., setpoint=..., gains=...) and is

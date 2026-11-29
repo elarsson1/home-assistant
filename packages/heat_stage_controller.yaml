@@ -235,8 +235,8 @@ automation:
   #   assist        The radiant is not holding the room. The heat pump is armed
   #                 and follows the tekmar reading: a small call for heat while
   #                 the room reads short, satisfied otherwise. The floor
-  #                 minimum sits at the top of its window, so the radiant is
-  #                 pushed while the heat pump helps. Ends once the room has
+  #                 minimum sits a degree above the floor reading, so the
+  #                 radiant is pushed while the heat pump helps. Ends once the room has
   #                 not read short for a while.
   #   recovery      Room is 2 F or more short (a setpoint step, or a drift the
   #                 radiant cannot hold). Heat pump runs to 1 F short of
@@ -320,7 +320,8 @@ automation:
           learning_shortfall_weight: 0.5    # weight of shortfall toward assist while the level is learning upward
           floor_stop_holding_error: 2       # room this far over setpoint: stop holding the floor
           floor_proportional_step: 1        # floor minimum nudge (F) while the room reads short or over
-          floor_max_lead: 1                 # floor minimum is never more than this above the measured floor
+          floor_max_lead: 2                 # floor minimum is never more than this above the measured floor (in boost and release)
+          assist_floor_lead: 1              # in assist the floor minimum is held this far above the measured floor
           floor_max_lag: 2                  # ...or more than this below it
           boost_release_minutes: 180        # boost ends after this long without a short reading (usually into release)
           release_step_minutes: 30          # release lowers the floor minimum 1 F per this many minutes; also how long the last step is held
@@ -353,7 +354,8 @@ automation:
           learning_shortfall_weight: 0.5
           floor_stop_holding_error: 2
           floor_proportional_step: 1
-          floor_max_lead: 1
+          floor_max_lead: 2
+          assist_floor_lead: 1
           floor_max_lag: 2
           boost_release_minutes: 180
           release_step_minutes: 30
@@ -534,9 +536,12 @@ automation:
                          if states(floor_level_entity) | float(0) > 0 else floor_temp }}
 
                     # The floor minimum is kept close to the measured floor so
-                    # the tekmar's own floor control keeps modulating. Further
-                    # above than this and it calls continuously; further below
-                    # and it contributes nothing.
+                    # the tekmar's own floor control keeps modulating. At the
+                    # top of the window (floor + 2) it calls continuously, and
+                    # boost only gets there when the learned level plus the
+                    # nudge asks for it: the room reads short with the level
+                    # at least half a degree above the floor. More than 2 F
+                    # under the floor it contributes nothing.
                     floor_upper_limit: "{{ [floor_temp + zone.floor_max_lead, floor_cap] | min }}"
                     floor_lower_limit: "{{ floor_temp - zone.floor_max_lag }}"
 
@@ -551,7 +556,7 @@ automation:
                     # How long release takes: one release_step_minutes per
                     # degree down to the bottom of the window, the last step
                     # included. From floor + 1 that is three steps (floor,
-                    # floor - 1, floor - 2), 90 minutes.
+                    # floor - 1, floor - 2), 90 minutes; from floor + 2, four.
                     release_minutes_needed: >-
                       {{ zone.release_step_minutes * (release_start - floor_lower_limit) }}
 
@@ -853,7 +858,7 @@ automation:
                         - "{{ minutes_since_last_short >= zone.assist_hold_minutes }}"
                       sequence:
                         # The floor rose while the heat pump ran (assist holds
-                        # the floor minimum at the top of its window). Start
+                        # the floor minimum a degree above the floor). Start
                         # boost with the level at least at the floor reading,
                         # so the floor loop keeps supporting the floor during
                         # boost's settling time.
@@ -972,8 +977,11 @@ automation:
 
                     # ASSIST, room short or at setpoint: the radiant is behind
                     # while the heat pump helps, so push it. Hold the floor
-                    # minimum at the top of its window (floor reading + 1, and
-                    # under the cap). The level stays frozen; it is raised to
+                    # minimum at floor reading + assist_floor_lead (1 F), under
+                    # the cap. Not the top of the window: flat out (floor + 2)
+                    # during a long assist overshot once the heat pump stopped,
+                    # after setbacks and the fireplace (revision 5.2 notes in
+                    # the design doc). The level stays frozen; it is raised to
                     # the floor reading when assist hands back to boost.
                     - conditions:
                         - "{{ stage == 'assist' }}"
@@ -982,7 +990,7 @@ automation:
                         - action: script.hsc_set_floor_minimum
                           data:
                             floor: "{{ zone.floor }}"
-                            floor_minimum: "{{ floor_upper_limit | round(0) | int }}"
+                            floor_minimum: "{{ [floor_temp + zone.assist_floor_lead, floor_cap] | min | round(0) | int }}"
 
                     # BOOST or ASSIST, room well over setpoint (the fireplace, cooking,
                     # sun): stop holding the floor. The learned level is kept.

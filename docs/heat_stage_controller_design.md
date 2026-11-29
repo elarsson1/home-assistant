@@ -1,6 +1,6 @@
 # Heat stage controller: design
 
-Status: active since 2026-11-26 and being tested in live operation for performance and tuning. This document describes revision 5.1 of the control logic (2026-11-28). Revision 5 (2026-11-27, in production) made the stages an escalation ladder: recovery always hands off to assist, the floor minimum is held at the top of its window during assist, and the freeze rest is 3 F below setpoint below a 20 F outdoor average. Revision 5.1 adds a `release` stage between `boost` and `radiant_only`, which steps the floor support down to find out whether the tekmar can hold the room on its own. Both come from simulation (section 12). Thresholds and timings are starting values and are expected to change.
+Status: active since 2026-11-26 and being tested in live operation for performance and tuning. This document describes revision 5.2 of the control logic (2026-11-28). Revision 5 (2026-11-27) made the stages an escalation ladder: recovery always hands off to assist, the floor minimum is held a degree above the floor during assist, and the freeze rest is 3 F below setpoint below a 20 F outdoor average. Revision 5.1 adds a `release` stage between `boost` and `radiant_only`, which steps the floor support down to find out whether the tekmar can hold the room on its own. Revision 5.2 lets boost push the floor to 2 F above its reading, where the tekmar calls continuously, when the learned level and the nudge ask for it. All three come from simulation (section 12). Thresholds and timings are starting values and are expected to change.
 
 Simulated scenarios that walk through each stage and transition, and the simulator behind them, are in [heat_stage_controller_scenarios.md](heat_stage_controller_scenarios.md).
 
@@ -103,7 +103,7 @@ Only `hvac_action` on the main radiant climate entity (`climate.<zone>_radiant`)
 |---|---|---|---|
 | `radiant_only` | Off, or resting at setpoint - 3 F in freeze-risk weather | Always 0 (disabled) | The tekmar runs on its own air control. |
 | `boost` | Off, or resting as above | Set by the floor loop (section 7) | The outer PI loop is active. This is a long-lived state and is expected to be the normal winter state for the Living Room. |
-| `assist` | Heat, armed, following the tekmar reading (section 8) | Top of the window (floor reading + 1 F) unless the room reads over; the learned level is frozen | The radiant is not holding the room. |
+| `assist` | Heat, armed, following the tekmar reading (section 8) | Floor reading + 1 F (`assist_floor_lead`) unless the room reads over; the learned level is frozen | The radiant is not holding the room. |
 | `recovery` | Heat, at setpoint - 1 F | Left exactly as it is | Large gap. The heat pump closes most of it at full output, then hands off to assist. |
 | `release` | Off, or resting as in `radiant_only` | Steps down 1 F every 30 minutes, from where boost held it to the floor reading - 2 F (section 7) | Boost has been quiet for 3 hours. Finding out whether the tekmar can hold the room without the floor support. |
 
@@ -228,25 +228,27 @@ The output, but not the level, is then limited to a window around the floor read
 
 | Room | Window for the floor minimum |
 |---|---|
-| Short or at setpoint | Floor reading - 2 F to floor reading + 1 F, and under the cap |
+| Short or at setpoint | Floor reading - 2 F to floor reading + 2 F, and under the cap |
 | 1 F over | Floor reading - 2 F to floor reading - 1 F |
 | 2 F or more over | Floor reading - 2 F: stop holding the floor. The level is kept. |
 
-The window keeps the tekmar's floor control modulating: further above and it calls continuously, further below and it contributes nothing. While the room reads 1 F over, the minimum is never higher than 1 F under the floor reading, whatever the level says. The steps are deliberately one degree at a time in both directions: a 2 F swing either way would turn the tekmar's proportional control into an on/off switch.
+At the top of the window the tekmar's floor loop calls continuously; below the bottom it contributes nothing. In between it modulates. The nudge stays at 1 F, so boost reaches floor + 2 only when the learned level plus the nudge asks for it: with the room reading short and the level at least half a degree above the floor, which is the usual steady state, since the level carries the floor loop's own droop. A shortfall that lasts lifts the level there within about 45 minutes. At setpoint the minimum is the level, usually floor + 1. While the room reads 1 F over, the minimum is never higher than 1 F under the floor reading, whatever the level says.
+
+Up to revision 5.1 the top of the window was floor + 1, on the reasoning that a 2 F swing would turn the tekmar's proportional control into an on/off switch. With a learned level the full call is no longer a fixed rule but something the level and the nudge ask for, and in simulation it cut the time the room reads short by half or more between 42 and 45 F outdoors (section 12). The nudge and the level still move one degree at a time; a change from reading short to reading over now moves the minimum by up to 3 F, from floor + 2 to floor - 1.
 
 How this plays out (simulated):
 
-- **Cold snap.** The room reads short with the floor at the level. The level creeps up, the minimum leads the floor by a degree, and the floor follows. If the room stays short, the heat pump is armed within one to two hours.
-- **Fireplace or cooking.** The room goes several degrees over. The level holds, the minimum drops to the bottom of the window, and the floor cools. When the room comes back to setpoint the level is still where it was, so the minimum goes straight to the top of the window. If the room then reads short, the radiant is behind and the heat pump is armed in about an hour and a half.
+- **Cold snap.** The room reads short with the floor at the level. The minimum leads the floor by a degree, then two as the level creeps up, and the floor follows. If the room stays short, the heat pump is armed within one to two hours.
+- **Fireplace or cooking.** The room goes several degrees over. The level holds, the minimum drops to the bottom of the window, and the floor cools. When the room comes back to setpoint the level is still where it was, so the minimum goes straight to the top of the window, floor + 2 if the level is that far above the floor. If the room then reads short, the radiant is behind and the heat pump is armed in about an hour and a half.
 - **Mild day.** The room reads 1 F over. The level comes down slowly and the minimum sits under the floor reading. After three hours with no short reading, boost hands straight to `radiant_only`.
 - **Mild day, room at setpoint.** The level is right and the room holds at setpoint without reading over. After three hours with no short reading, boost hands to `release`, which steps the floor support down. If the room holds, `radiant_only` follows 60 to 90 minutes later.
 - **Stale level.** If the load falls while learning is blocked, the level stays too high. At setpoint the minimum then pushes, the room goes 1 F over, the minimum backs off, and the level comes down a little each time. This is slow (hours) and costs about 1 F of overshoot at a time. It is the accepted price of keeping the level while the fireplace is on; a long warm spell usually ends boost anyway (directly, or through `release`), which resets the level on the next entry.
 
 The thermostat takes whole degrees, so the output is rounded. Each degree of floor moves the room about 0.5 F.
 
-In `assist` the radiant is, by definition, behind, so the floor minimum is held at the top of the window (floor reading + 1 F, under the cap) whatever the level says, unless the room reads over; then the rules above apply. The level stays frozen during assist and is raised to the floor reading, if it is below it, when assist hands back to boost. Without this, a long assist left the level where it started while the floor rose, the minimum sank to the bottom of the window whenever the room read setpoint, and the heat pump carried load the radiant could have taken.
+In `assist` the radiant is, by definition, behind, so the floor minimum is held at floor reading + 1 F (`assist_floor_lead`, under the cap) whatever the level says, unless the room reads over; then the rules above apply. Holding it at floor + 2, the top of the window, through a long assist was simulated for revision 5.2: it saved some heat pump hours, but after setbacks and the fireplace the floor overshot once the heat pump stopped, and the room then read short more often and the heat pump started more often (section 12). The level stays frozen during assist and is raised to the floor reading, if it is below it, when assist hands back to boost. Without this, a long assist left the level where it started while the floor rose, the minimum sank to the bottom of the window whenever the room read setpoint, and the heat pump carried load the radiant could have taken.
 
-In `release` the floor minimum steps down 1 F every 30 minutes (`release_step_minutes`), starting from where boost held it at setpoint (the learned level, no higher than the floor reading + 1 F) and stopping at the floor reading - 2 F, where the tekmar's floor loop adds nothing. The first step is taken on entry. In steady boost the minimum usually sits at floor + 1, because the level carries the floor loop's own droop, so release normally takes three steps (floor, floor - 1, floor - 2) and lasts 90 minutes; from floor it takes two and lasts 60. The steps are one degree, for the same reason as above. The level does not learn in `release`, and if the room reads short, boost resumes with the level as it was and with its 45-minute settling time, so the shortfall release caused does not raise the level.
+In `release` the floor minimum steps down 1 F every 30 minutes (`release_step_minutes`), starting from where boost held it at setpoint (the learned level, no higher than the top of the window) and stopping at the floor reading - 2 F, where the tekmar's floor loop adds nothing. The first step is taken on entry. In steady boost the minimum usually sits at floor + 1, because the level carries the floor loop's own droop, so release normally takes three steps (floor, floor - 1, floor - 2) and lasts 90 minutes; from floor it takes two and lasts 60, and from a stale level at floor + 2, four and 120. The steps are one degree, for the same reason as above. The level does not learn in `release`, and if the room reads short, boost resumes with the level as it was and with its 45-minute settling time, so the shortfall release caused does not raise the level.
 
 In `recovery` the floor minimum and the level are not touched. In `radiant_only` the floor minimum is always 0.
 
@@ -352,7 +354,8 @@ Set per zone at the top of the automation.
 | `learning_shortfall_weight` | 0.5 | Weight of shortfall toward assist while the level is learning upward |
 | `floor_stop_holding_error` | 2 | Room this far over setpoint: stop holding the floor |
 | `floor_proportional_step` | 1 | Floor minimum nudge, in F, while the room reads short or over |
-| `floor_max_lead` | 1 | The floor minimum is never more than this above the measured floor |
+| `floor_max_lead` | 2 | In boost and release, the floor minimum is never more than this above the measured floor (1 up to revision 5.1) |
+| `assist_floor_lead` | 1 | In assist, the floor minimum is held this far above the measured floor |
 | `floor_max_lag` | 2 | ...or more than this below it |
 | `boost_release_minutes` | 180 | Boost ends after this long without a short reading: into `release`, or straight to `radiant_only` if boost is plainly not holding the floor up |
 | `release_step_minutes` | 30 | In `release`, the floor minimum steps down 1 F per this many minutes, and the last step is held this long |
@@ -510,7 +513,7 @@ Revision 4.1 was simulated (the simulator and the scenarios are in [heat_stage_c
 Changes:
 
 1. Recovery always hands off to assist. Recovery → `boost` and recovery → `radiant_only` are removed. When recovery came from `radiant_only`, the learned level starts at the floor reading.
-2. In assist the floor minimum is held at the top of its window unless the room reads over (section 7).
+2. In assist the floor minimum is held at the top of its window, then floor + 1, unless the room reads over (section 7).
 3. On assist → boost the learned level is raised to the floor reading if it is below it.
 4. `rest_droop` is 3 (was 2), and the Living Room's `freeze_protect_outdoor_temp` is 20 F (was 30 F): anything above 50 F indoors protects the pipes. In simulation neither made a difference to stage changes: the recovery in a cold-snap setback came from the radiant being unable to hold the setback, not from the resting heat pump.
 5. The 2 F shortcut to recovery also applies from assist, so a setpoint step made while assist is running gets recovery's full-output target instead of assist's 1 F call. The simulator cannot show a gain here: its heat pump already reaches full output on a 1 F call. A real inverter on a 1 F differential is expected to be gentler.
@@ -555,12 +558,33 @@ Scenarios 1 to 8 are unchanged except two. In the cold front, boost had already 
 
 The cost is at the boundary. Release hands over when the tekmar can hold the room at that moment; when the load comes back, on a cooler night for instance, getting back into boost takes radiant only's usual +30 degree-minutes. In scenario 9 the room flickered between 66 and 67 from 22:31, reading short for 52 of the 129 minutes before boost returned at 00:40.
 
+### Revision 5.2 (2026-11-28): letting boost push
+
+Finding: boost could not run the radiant flat out. Before the learned level existed, the controller pushed the floor minimum 2 F above the floor reading whenever more heat was needed, which forces the tekmar's floor loop to 100% and defeats its proportional control. Revision 4 capped the minimum at floor + 1 to keep the tekmar modulating. With a learned level that also capped what the level could ask for: with the room reading short and the level a degree above the floor, level + nudge wanted floor + 2 and got floor + 1, about 72% on, while the radiant had headroom.
+
+Change: the top of the window is floor + 2 (`floor_max_lead` 2); the nudge stays at 1 F, so boost only reaches floor + 2 when the level and the nudge ask for it. Assist is pinned at floor + 1 (new tunable `assist_floor_lead`), where it was before.
+
+Alternatives simulated: the same window with assist at floor + 2, the top of the window (fewer heat pump hours in most scenarios, but after a setback the room read short 40% of the day against 30%, with 11 heat pump starts against 7, and the fireplace evening read short 41% against 32%); a window of floor + 2 only while the room reads short, to stop a stale level asking for 100% at setpoint; and capping release's starting point at floor + 1. The last two made no difference in any run and were dropped.
+
+Simulated results, revision 5.1 against 5.2, 68 F for 48 hours:
+
+| Outdoor | Reads short | Heat pump starts | Heat pump full-load hours | Floor minimum writes per hour |
+|---|---|---|---|---|
+| 45 F | 23% → 12% | 6 → 1 | 0.3 → 0.0 | 0.2 → 3.5 |
+| 42 F | 43% → 15% | 26 → 0 | 1.6 → 0.0 | 0.0 → 5.3 |
+| 40 F | 51% → 41% | 33 → 23 | 3.1 → 1.4 | 0.0 → 4.5 |
+| 35 F and colder | unchanged; the floor is at its cap | | | |
+
+In the scenarios, the setback-and-raise day read setpoint 70% of the time against 59%, with 7 heat pump starts against 9; the 45 F afternoon read setpoint 89% against 71%, with no heat pump starts against 2; the cold front, deep cold, cold snap and away return were unchanged or within a point. Time reading over did not rise in the steady runs, and rose a few points in the fireplace and setback scenarios (25% to 29%, 24% to 26%).
+
+The cost is writes to the tekmar: the floor minimum now steps between floor + 1 and floor + 2 each time the reading flickers between short and setpoint, 3 to 5 times an hour between 40 and 45 F, against almost none before.
+
 Not yet established:
 
-- Revision 5.1 has not run. Revision 5 is in production.
+- Revision 5.2 has not run.
 - How often `release` fails at the boundary in the real house, and whether the room reads short noticeably more often after it hands over. If it does, a longer `boost_release_minutes` or `release_step_minutes` makes the test stricter.
 - How much work the floor minimum does at and below the floor reading. To measure: with a zone disabled in the controller, set the floor minimum by hand to 1 F under the floor reading for about an hour, then 2 F under, with the room at setpoint and again with it 1 F over, and record the heat call duty from `hvac_action`. If the tekmar still calls substantially at 1 F under, the cap while the room is over needs to move down a degree. (Release already ends at 2 F under, so its outcome does not depend on this.)
-- How often the floor minimum is rewritten when the room reading flickers, and whether the tekmar integration tolerates it.
+- Whether the tekmar integration and the thermostat tolerate the floor minimum being rewritten as the room reading flickers: 3 to 5 times an hour between 40 and 45 F in revision 5.2.
 - How a level learned at one setpoint behaves after the setpoint is changed.
 - Whether a 1 F call in assist is gentle enough, and how the room behaves when the radiant is maxed out and the heat pump is carrying load. Assist has not run since revision 2, and in revision 5 it runs much longer (hours after a setback).
 - Whether holding the floor minimum at floor + 1 F through a long assist overshoots once the heat pump stops.
@@ -578,15 +602,16 @@ Done:
 4. A "Heat stage controller" section was added to the Heating Plant dashboard view, including "Last read short" and "Floor level (learned)" tiles per zone.
 5. Both zones were enabled at 11:30 on 2026-11-26.
 
-To deploy revision 5.1:
+To deploy revision 5.2:
 
 1. Pull the repo on the Home Assistant host.
-2. Reload input selects first (the stage helpers gain the `release` option), then scripts (one field description changed) and automations. Reloading the automation before the helpers would leave it unable to set the new stage.
-3. No helper values need to be reset. The stage, integrator and floor level carry over. A zone that is in `boost` and has not read short for 3 hours enters `release` on the next run.
+2. Reload automations. Revision 5.2 changes only the automation's tunables and its assist rule. (Coming from revision 5 or earlier, reload input selects first, for the `release` option revision 5.1 added, then scripts and automations.)
+3. No helper values need to be reset. The stage, integrator and floor level carry over. A zone in `boost` with the room reading short and the level half a degree or more above the floor gets floor + 2 on the next run.
 
 Things to watch and tune first:
 
-- `floor_max_lead`: the tekmar was seen pulsing at about 72% with the minimum 1 F above the floor reading, so 1 keeps it modulating. At 2 it calls continuously.
+- `floor_max_lead`: at 2 boost can take the tekmar to a continuous call when the level and the nudge ask for it; at 1 it is capped at about 72% on. Go back to 1 if the floor minimum is rewritten more often than the tekmar tolerates, or if the room starts overshooting after a shortfall.
+- `assist_floor_lead`: raise it to 2 to push the radiant flat out during assist, at the cost of overshoot after setbacks (section 12).
 - `integral_minutes_per_degree`: lower it if the level is slow to find the right floor temperature; raise it if the room cycles slowly around setpoint.
 - `learning_shortfall_weight`: raise it toward 1 if the room sits 1 F low too long while the floor is at the level.
 - `assist_start_degree_minutes`: lower it if the room sits 1 F low for too long before the heat pump is armed; raise it to give the floor more time.

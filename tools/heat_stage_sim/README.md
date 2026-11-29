@@ -6,9 +6,9 @@ Runs the heat stage controller from [`packages/heat_stage_controller.yaml`](../.
 
 | File | What it holds |
 | --- | --- |
-| `simulator.py` | `HeatStageController` (steps 3 to 8 of the automation, revision 5.1, ported line by line; `revision="5"` and `revision="4.1"` run earlier logic), `RoomModel` (floor, room, tekmar 561, boiler supply, heat pump) and `simulate()` |
+| `simulator.py` | `HeatStageController` (steps 3 to 8 of the automation, revision 5.2, ported line by line; `revision="5.1"`, `"5"` and `"4.1"` run earlier logic), `RoomModel` (floor, room, tekmar 561, boiler supply, heat pump) and `simulate()` |
 | `scenarios.py` | The ten scenarios in the doc (weather, setpoint schedule, internal gains) and `steady()` for constant conditions |
-| `make_report.py` | Runs everything, writes the doc's charts to `docs/images/heat_stage_controller/` and per-minute CSVs to `output/`, and prints the tables quoted in the doc, including revision 4.1 against 5 and 5 against 5.1 |
+| `make_report.py` | Runs everything, writes the doc's charts to `docs/images/heat_stage_controller/` and per-minute CSVs to `output/`, and prints the tables quoted in the doc, including each revision against the one before, from 4.1 to 5.2 |
 | `control_structure.html`, `stage_machine.html` | Sources of the two diagrams in `docs/images/heat_stage_controller/`. Edit one, then take a 2× screenshot at its page size (1000 × 630 and 1000 × 640), for example `google-chrome --headless=new --force-device-scale-factor=2 --window-size=1000,640 --screenshot=stage_machine.png stage_machine.html` |
 
 ## Running it
@@ -33,7 +33,7 @@ cold_front = SCENARIOS[0]
 rows, stage_changes = simulate(
     cold_front.schedule, cold_front.minutes,
     tunables={"assist_start_degree_minutes": 45},   # any key in DEFAULT_TUNABLES
-    revision="5.1",                                  # or "5", "4.1"
+    revision="5.2",                                  # or "5.1", "5", "4.1"
 )
 for minute, old, new in stage_changes:
     print(cold_front.clock(minute), old, "->", new)

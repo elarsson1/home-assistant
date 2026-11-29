@@ -30,13 +30,14 @@ STAGE_COLORS = {"radiant_only": "#c9c8c2", "release": "#9b6bd3", "boost": "#2a78
 STAGE_LABELS = {"radiant_only": "radiant only", "release": "release", "boost": "boost", "assist": "assist",
                 "recovery": "recovery"}
 INK, QUIET, GRID = "#1f1f1f", "#6b6b6b", "#e6e6e6"
+CURRENT_REVISION = "5.2"
 MODE_LABELS = {"off": "tekmar alone", "nudge_only": "nudge only", "full": "learned level"}
 
 # tekmar floor-loop duty as observed (design doc, section 7). The room model
 # uses 5% at -1 F; the single observation there was one 1-minute call in 15.
 OBSERVED_FLOOR_LOOP_DUTY = [(-2, 0, "room 2 °F\nor more over"), (-1, 7, "room 1 °F over\n(upper cap)"),
-                            (0, 55, "at setpoint,\nlevel = floor"), (1, 72, "room short, or\nlevel above floor"),
-                            (2, 100, "outside the\nwindow")]
+                            (0, 55, "at setpoint,\nlevel = floor"), (1, 72, "at setpoint, level\nabove floor; assist"),
+                            (2, 100, "room short, level\nabove floor")]
 
 
 # ----------------------------------------------------------------- metrics
@@ -65,8 +66,8 @@ def plot_floor_loop_duty(plt, path):
     fig, ax = plt.subplots(figsize=(9, 4.6))
     xs = [p[0] for p in OBSERVED_FLOOR_LOOP_DUTY]
     ys = [p[1] for p in OBSERVED_FLOOR_LOOP_DUTY]
-    ax.axvspan(-2, 1, color="#f0efec", zorder=0)
-    ax.text(-0.5, 104, "controller's window: floor reading −2 to +1 °F", ha="center", color=QUIET, fontsize=9)
+    ax.axvspan(-2, 2, color="#f0efec", zorder=0)
+    ax.text(-0.5, 104, "controller's window: floor reading −2 to +2 °F", ha="center", color=QUIET, fontsize=9)
     ax.axhline(50, color=QUIET, ls="--", lw=1)
     ax.text(2.45, 45, "tekmar's own air loop with the room at setpoint: 50%", ha="right", color=QUIET, fontsize=9)
     ax.plot(xs, ys, color=STAGE_COLORS["boost"], lw=2, marker="o", ms=7)
@@ -79,7 +80,7 @@ def plot_floor_loop_duty(plt, path):
     ax.set_yticks([0, 25, 50, 75, 100])
     ax.set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
     ax.set_xlabel("floor minimum minus floor reading (°F), and when the controller puts it there")
-    ax.set_title("The window keeps the tekmar's floor loop between 0% and about 72% on", loc="left", fontweight="bold")
+    ax.set_title("Boost can run the tekmar's floor loop anywhere from 0% to 100% on", loc="left", fontweight="bold")
     style(ax)
     fig.tight_layout()
     fig.savefig(path, dpi=150)
@@ -92,21 +93,22 @@ def plot_steady_45(plt, path, runs):
     for ax, rows, name, color in ((axes[0], nudge, "Nudge only", "#9a998f"),
                                   (axes[1], full, "Learned level", STAGE_COLORS["boost"])):
         hours = [r["minute"] / 60 for r in rows]
-        ax.step(hours, [r["floor_minimum"] for r in rows], where="post", color=color, lw=2, label="floor minimum")
+        ax.step(hours, [r["floor_minimum"] if r["floor_minimum"] > 0 else float("nan") for r in rows], where="post",
+                color=color, lw=2, label="floor minimum (none in radiant only)")
         ax.step(hours, [r["floor_reading"] for r in rows], where="post", color=QUIET, lw=1, ls="--", label="floor reading")
         short = [r["room_reading"] < r["setpoint"] for r in rows]
-        ax.fill_between(hours, 79.3, 79.7, where=short, step="post", color="#f2b33d", alpha=0.8, lw=0,
+        ax.fill_between(hours, 77.8, 78.2, where=short, step="post", color="#f2b33d", alpha=0.8, lw=0,
                         label="tekmar reads 67 (short)")
         changes = sum(a["floor_minimum"] != b["floor_minimum"] for a, b in zip(rows, rows[1:]))
-        ax.set_ylim(79, 83.5)
-        ax.set_yticks([80, 81, 82, 83])
+        ax.set_ylim(77.5, 83.5)
+        ax.set_yticks([78, 79, 80, 81, 82, 83])
         ax.set_ylabel("°F")
         ax.set_title(f"{name}: {changes} floor-minimum changes, reads short {sum(short) / len(short):.0%} of the time",
                      loc="left", fontsize=10)
         style(ax)
     axes[0].legend(loc="upper right", fontsize=8, ncol=3, frameon=False)
     axes[1].set_xlabel("hours")
-    fig.suptitle("With the level the floor minimum holds at 82 °F; the nudge alone flips it", x=0.01, ha="left",
+    fig.suptitle("The level holds the minimum at 82 °F and lifts it to 83 when the room reads short", x=0.01, ha="left",
                  fontweight="bold")
     fig.tight_layout()
     fig.savefig(path, dpi=150)
@@ -263,13 +265,13 @@ def plot_revision_comparison(plt, path, comparison):
 
 
 def plot_release_test(plt, path, scenario, runs, start, end):
-    """Zoom on the release test: floor minimum in revision 5 against 5.1."""
+    """Zoom on a release: floor minimum in revision 5 against the current revision."""
     fig, (room_ax, floor_ax) = plt.subplots(2, 1, figsize=(9.5, 6.2), sharex=True,
                                             gridspec_kw=dict(height_ratios=[1.3, 2]))
-    rows5, rows51 = runs["5"][start:end], runs["5.1"][start:end]
+    rows5, rows51 = runs["5"][start:end], runs["current"][start:end]
     hours = [r["minute"] / 60 for r in rows51]
 
-    # revision 5.1 stage bands
+    # current revision's stage bands
     segments = []
     for r in rows51:
         if segments and segments[-1][2] == r["stage"]:
@@ -282,18 +284,18 @@ def plot_release_test(plt, path, scenario, runs, start, end):
                        alpha=0.14 if stage != "radiant_only" else 0.25, lw=0)
 
     room_ax.step(hours, [r["setpoint"] for r in rows51], where="post", color=QUIET, ls="--", lw=1.2, label="setpoint")
-    room_ax.plot(hours, [r["room_true"] for r in rows51], color="#b5b3a9", lw=1.2, label="true room (5.1)")
+    room_ax.plot(hours, [r["room_true"] for r in rows51], color="#b5b3a9", lw=1.2, label="true room")
     room_ax.step(hours, [r["room_reading"] for r in rows51], where="post", color=INK, lw=1.5,
-                 label="tekmar reading (5.1)")
+                 label="tekmar reading")
     room_ax.set_ylabel("Room °F")
     room_ax.legend(fontsize=8, ncol=3, frameon=False, loc="lower right", bbox_to_anchor=(1, 0.98))
 
     floor_ax.step(hours, [r["floor_reading"] for r in rows51], where="post", color=INK, lw=1.5,
-                  label="floor reading (5.1)")
+                  label="floor reading")
     floor_ax.step(hours, [r["floor_minimum"] if r["floor_minimum"] > 0 else float("nan") for r in rows5],
                   where="post", color="#9a9890", lw=2, ls="--", label="floor minimum, revision 5")
     floor_ax.step(hours, [r["floor_minimum"] if r["floor_minimum"] > 0 else float("nan") for r in rows51],
-                  where="post", color=STAGE_COLORS["boost"], lw=2, label="floor minimum, revision 5.1")
+                  where="post", color=STAGE_COLORS["boost"], lw=2, label=f"floor minimum, revision {CURRENT_REVISION}")
     floor_ax.plot(hours, [r["learned_floor_level"] for r in rows51], color=STAGE_COLORS["assist"], lw=1.6,
                   ls=":", label="learned level")
     floor_ax.set_ylabel("Floor °F")
@@ -321,7 +323,8 @@ def plot_release_test(plt, path, scenario, runs, start, end):
     fig.suptitle("Release: the floor minimum steps down to floor − 2, and the floor stays put",
                  x=0.01, ha="left", fontweight="bold")
     fig.text(0.01, 0.935, f"Scenario {scenario.number}, {scenario.clock(rows51[0]['minute'])} to "
-             f"{scenario.clock(rows51[-1]['minute'])} · background: revision 5.1 stage", fontsize=8.5, color=QUIET)
+             f"{scenario.clock(rows51[-1]['minute'])} · background: revision {CURRENT_REVISION} stage", fontsize=8.5,
+             color=QUIET)
     fig.tight_layout(rect=(0, 0, 1, 0.93))
     fig.savefig(path, dpi=140)
     plt.close(fig)
@@ -346,9 +349,9 @@ def main():
         import matplotlib.pyplot as plt
         os.makedirs(FIGURE_DIR, exist_ok=True)
 
-    print("## Scenarios (revision 5.1)\n")
+    print(f"## Scenarios (revision {CURRENT_REVISION})\n")
     for scenario in SCENARIOS:
-        rows, changes = simulate(scenario.schedule, scenario.minutes)
+        rows, changes = simulate(scenario.schedule, scenario.minutes, warmup_minutes=scenario.warmup_minutes)
         write_csv(os.path.join(CSV_DIR, f"{scenario.key}.csv"),
                   [dict(clock=scenario.clock(r["minute"]), **r) for r in rows])
         stats = summarize(rows, changes)
@@ -387,7 +390,7 @@ def main():
     comparison = []
     for scenario in [s for s in SCENARIOS if s.number <= 8]:  # scenario 9 was added in revision 5.1
         for revision in ("4.1", "5"):
-            stats = summarize(*simulate(scenario.schedule, scenario.minutes, revision=revision))
+            stats = summarize(*simulate(scenario.schedule, scenario.minutes, warmup_minutes=scenario.warmup_minutes, revision=revision))
             comparison.append(dict(scenario=scenario, revision=revision, **stats))
             print(f"| {scenario.number}, {scenario.key} | {revision} | {stats['reads_setpoint']:.0%} | "
                   f"{stats['two_short']:.0%} | {stats['heat_pump_starts']} | "
@@ -397,12 +400,9 @@ def main():
     print("| Scenario | Revision | Reads setpoint | Reads short | 2 °F short | Heat pump off → heat | "
           "Heat pump full-load hours | Stage changes | Hours in boost |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-    release_runs = {}
     for scenario in SCENARIOS:
         for revision in ("5", "5.1"):
-            rows, changes = simulate(scenario.schedule, scenario.minutes, revision=revision)
-            if scenario.key == "mild_raise":
-                release_runs[revision] = rows
+            rows, changes = simulate(scenario.schedule, scenario.minutes, warmup_minutes=scenario.warmup_minutes, revision=revision)
             stats = summarize(rows, changes)
             short = sum(r["setpoint"] - r["room_reading"] >= 1 for r in rows) / len(rows)
             boost_hours = sum(r["stage"] == "boost" for r in rows) / 60
@@ -432,8 +432,44 @@ def main():
             print(f"| {label} | {revision} | {boost_hours:.1f} | {short:.0%} | {shortfall:.2f} | {tried} | {failed} | "
                   f"{to_radiant} | {stats['heat_pump_starts']} |")
 
+    print("\n## Revision 5.1 against revision 5.2\n")
+    print("| Scenario | Revision | Reads setpoint | Reads short | Reads over | 2 °F short | Heat pump off → heat | "
+          "Heat pump full-load hours | Stage changes | Floor minimum writes per hour |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+
+    def floor_minimum_writes_per_hour(rows):
+        return sum(a["floor_minimum"] != b["floor_minimum"] for a, b in zip(rows, rows[1:])) / (len(rows) / 60)
+
+    for scenario in SCENARIOS:
+        for revision in ("5.1", "5.2"):
+            rows, changes = simulate(scenario.schedule, scenario.minutes, warmup_minutes=scenario.warmup_minutes, revision=revision)
+            stats = summarize(rows, changes)
+            short = sum(r["setpoint"] - r["room_reading"] >= 1 for r in rows) / len(rows)
+            over = sum(r["room_reading"] - r["setpoint"] >= 1 for r in rows) / len(rows)
+            print(f"| {scenario.number}, {scenario.key} | {revision} | {stats['reads_setpoint']:.0%} | {short:.0%} | "
+                  f"{over:.0%} | {stats['two_short']:.0%} | {stats['heat_pump_starts']} | "
+                  f"{stats['heat_pump_full_load_hours']:.1f} | {stats['stage_changes']} | "
+                  f"{floor_minimum_writes_per_hour(rows):.1f} |")
+
+    print("\n## Revision 5.1 against 5.2, steady 68 °F, 48 h\n")
+    print("| Outdoor | Revision | Reads short | Mean shortfall °F | Heat pump starts | Heat pump full-load hours | "
+          "Hours at floor + 2 | Floor minimum writes per hour |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    for outdoor in (47, 45, 42, 40, 35, 30, 25):
+        for revision in ("5.1", "5.2"):
+            rows, changes = simulate(steady(outdoor), 48 * HOUR, revision=revision)
+            stats = summarize(rows, changes)
+            short = sum(r["setpoint"] - r["room_reading"] >= 1 for r in rows) / len(rows)
+            shortfall = sum(r["setpoint"] - r["room_true"] for r in rows) / len(rows)
+            at_top = sum(r["floor_minimum"] > 0 and r["floor_minimum"] - r["floor_reading"] >= 2 for r in rows) / 60
+            print(f"| {outdoor} °F | {revision} | {short:.0%} | {shortfall:.2f} | {stats['heat_pump_starts']} | "
+                  f"{stats['heat_pump_full_load_hours']:.1f} | {at_top:.1f} | "
+                  f"{floor_minimum_writes_per_hour(rows):.1f} |")
+
     if plt:
         mild_raise = next(s for s in SCENARIOS if s.key == "mild_raise")
+        release_runs = {"5": simulate(mild_raise.schedule, mild_raise.minutes, warmup_minutes=mild_raise.warmup_minutes, revision="5")[0],
+                        "current": simulate(mild_raise.schedule, mild_raise.minutes, warmup_minutes=mild_raise.warmup_minutes)[0]}
         plot_release_test(plt, os.path.join(FIGURE_DIR, "release_test.png"), mild_raise, release_runs,
                           5 * HOUR, 12 * HOUR)
         plot_floor_loop_duty(plt, os.path.join(FIGURE_DIR, "floor_loop_duty.png"))
