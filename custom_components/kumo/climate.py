@@ -5,21 +5,15 @@ import logging
 import pprint
 
 import voluptuous as vol
-from homeassistant.components.climate import PLATFORM_SCHEMA
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.components.climate import ClimateEntity
+from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 
-from .const import DOMAIN, KUMO_DATA, KUMO_DATA_COORDINATORS
+from . import KumoConfigEntry
 from .coordinator import KumoDataUpdateCoordinator
 from .entity import CoordinatedKumoEntity
 from .last_hvac_mode import get_last_hvac_mode, set_last_hvac_mode_value
 from .temperature import c_to_f, f_to_c
 
-try:
-    from homeassistant.components.climate import ClimateEntity
-except ImportError:
-    from homeassistant.components.climate import ClimateDevice as ClimateEntity
-
-import homeassistant.helpers.config_validation as cv
 from homeassistant.components.climate.const import (
     ATTR_HVAC_MODE,
     ATTR_TARGET_TEMP_HIGH,
@@ -28,29 +22,36 @@ from homeassistant.components.climate.const import (
     HVACMode,
     ClimateEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_BATTERY_LEVEL, ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_platform
 
 _LOGGER = logging.getLogger(__name__)
-
-CONF_NAME = "name"
-CONF_ADDRESS = "address"
-CONF_CONFIG = "config"
 
 ATTR_FILTER_DIRTY = "filter_dirty"
 ATTR_DEFROST = "defrost"
 ATTR_RSSI = "rssi"
 ATTR_SENSOR_RSSI = "sensor_rssi"
 ATTR_RUNSTATE = "runstate"
+ATTR_TEMP_SOURCE = "temp_source"
+ATTR_ACTIVE_THERMISTOR = "active_thermistor"
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {
-        vol.Required(CONF_NAME): cv.string,
-        vol.Required(CONF_ADDRESS): cv.string,
-        vol.Required(CONF_CONFIG): cv.string,
-    }
-)
+SERVICE_SET_TEMP_SOURCE = "set_temp_source"
+SERVICE_SET_ROOM_TEMPERATURE = "set_room_temperature"
+# Plausible room temperatures, in Celsius, for set_room_temperature.
+ROOM_TEMP_MIN_C = -10
+ROOM_TEMP_MAX_C = 40
+# Sources pykumo accepts. "api" makes the unit regulate on a temperature sent with
+# set_room_temperature.
+TEMP_SOURCES = [
+    "api",
+    "returnair",
+    "remote",
+    "sensor0",
+    "sensor1",
+    "sensor2",
+    "sensor3",
+]
 
 KUMO_STATE_AUTO = "auto"
 KUMO_STATE_AUTO_COOL = "autoCool"
@@ -92,11 +93,11 @@ KUMO_STATE_TO_HA_ACTION = {
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities
+    hass: HomeAssistant, entry: KumoConfigEntry, async_add_entities
 ):
     """Set up the Kumo thermostats."""
-    account = hass.data[DOMAIN][entry.entry_id][KUMO_DATA].get_account()
-    coordinators = hass.data[DOMAIN][entry.entry_id][KUMO_DATA_COORDINATORS]
+    account = entry.runtime_data.settings.get_account()
+    coordinators = entry.runtime_data.coordinators
 
     entities = []
     indoor_unit_serials = await hass.async_add_executor_job(account.get_indoor_units)
@@ -106,7 +107,21 @@ async def async_setup_entry(
         _LOGGER.debug("Adding entity: %s", coordinator.get_device().get_name())
     if not entities:
         raise ConfigEntryNotReady("Kumo integration found no indoor units")
-    async_add_entities(entities, True)
+    async_add_entities(entities)
+
+    platform = entity_platform.async_get_current_platform()
+    platform.async_register_entity_service(
+        SERVICE_SET_TEMP_SOURCE,
+        {vol.Required("source"): vol.In(TEMP_SOURCES)},
+        "async_set_temp_source",
+    )
+    platform.async_register_entity_service(
+        SERVICE_SET_ROOM_TEMPERATURE,
+        {
+            vol.Required("temperature"): vol.Coerce(float),
+        },
+        "async_set_room_temperature",
+    )
 
 
 MAINTENANCE_BUFFER_F = 0.5
@@ -115,6 +130,8 @@ MAINTENANCE_BUFFER_C = 0.3
 
 class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
     """Representation of a Kumo Thermostat device."""
+
+    _attr_name = None
 
     _update_properties = [
         "current_humidity",
@@ -137,7 +154,6 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
         """Initialize the thermostat."""
 
         super().__init__(coordinator)
-        coordinator.add_update_method(self.update)
         self._name = self._pykumo.get_name()
         self._target_temperature = None
         self._target_temperature_low = None
@@ -250,8 +266,20 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
         # For backwards compatibility, this ID is considered the primary
         return self._identifier
 
-    async def update(self):
-        """Call from HA to trigger a refresh of cached state."""
+    async def async_added_to_hass(self) -> None:
+        """Populate cached state if the coordinator has already refreshed."""
+        await super().async_added_to_hass()
+        if self.coordinator.last_update_success:
+            self._refresh_state()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Refresh cached state when the coordinator updates."""
+        self._refresh_state()
+        super()._handle_coordinator_update()
+
+    def _refresh_state(self) -> None:
+        """Refresh cached properties and capabilities from pykumo."""
         for prop in KumoThermostat._update_properties:
             self._update_property(prop)
             if not self.available:
@@ -582,17 +610,62 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
             attr[ATTR_SENSOR_RSSI] = self._sensor_rssi
         if self._runstate is not None:
             attr[ATTR_RUNSTATE] = self._runstate
+        temp_source = self._pykumo.get_temp_source()
+        if temp_source is not None:
+            attr[ATTR_TEMP_SOURCE] = temp_source
+        active_thermistor = self._pykumo.get_active_thermistor()
+        if active_thermistor is not None:
+            attr[ATTR_ACTIVE_THERMISTOR] = active_thermistor
 
         return attr
 
-    @property
-    def device_info(self):
-        """Return device information for this Kumo Thermostat"""
-        return {
-            "identifiers": {(DOMAIN, self._identifier)},
-            "name": self.name,
-            "manufacturer": "Mitsubishi",
-        }
+    async def async_set_temp_source(self, source):
+        """Set which temperature the unit regulates on.
+
+        "api" means the temperature sent with set_room_temperature.
+        """
+        if not self.available:
+            _LOGGER.warning("Kumo %s is not available", self._name)
+            return
+        response = await self.hass.async_add_executor_job(
+            self._pykumo.set_temp_source, source
+        )
+        _LOGGER.debug(
+            "Kumo %s set temp source %s response: %s", self._name, source, response
+        )
+        self._schedule_refresh()
+
+    async def async_set_room_temperature(self, temperature):
+        """Send the unit a room temperature from another sensor.
+
+        The temperature is in the entity's native unit; the unit itself takes Celsius.
+        Only used while the temp source is "api". The unit treats the value as stale
+        if it isn't re-sent every few minutes, and then falls back to its own sensor.
+        """
+        if not self.available:
+            _LOGGER.warning("Kumo %s is not available", self._name)
+            return
+        if self.native_temperature_unit == UnitOfTemperature.FAHRENHEIT:
+            # Plain arithmetic, not the setpoint lookup table: this is a measured
+            # temperature, not one of the unit's setpoint steps.
+            celsius = (temperature - 32) * 5 / 9
+        else:
+            celsius = temperature
+        if not ROOM_TEMP_MIN_C <= celsius <= ROOM_TEMP_MAX_C:
+            raise ServiceValidationError(
+                f"Room temperature {temperature} {self.native_temperature_unit} is "
+                f"outside {ROOM_TEMP_MIN_C}-{ROOM_TEMP_MAX_C} °C"
+            )
+        response = await self.hass.async_add_executor_job(
+            self._pykumo.set_injected_room_temp, round(celsius, 1)
+        )
+        _LOGGER.debug(
+            "Kumo %s injected room temperature %s (%.1f C) response: %s",
+            self._name,
+            temperature,
+            celsius,
+            response,
+        )
 
     async def _delayed_refresh(self) -> None:
         """Wait briefly for the unit to apply a command, then refresh coordinator state."""
@@ -680,20 +753,39 @@ class KumoThermostat(CoordinatedKumoEntity, ClimateEntity):
             if "heat" in target and target["heat"] is not None:
                 target["heat"] = f_to_c(target["heat"])
 
-        if "cool" in target:
+        if target.get("cool") is not None and target.get("heat") is not None:
+            # Set the heat_cool pair with a single adapter command so the
+            # unit can never be left holding one new setpoint and one stale
+            # one if a command is lost (see pykumo.set_auto_setpoints).
             response = await self.hass.async_add_executor_job(
-                self._pykumo.set_cool_setpoint, target["cool"]
+                self._pykumo.set_auto_setpoints, target["cool"], target["heat"]
             )
             _LOGGER.debug(
-                "Kumo %s set %s temp response: %s", self._name, "cool", str(response)
+                "Kumo %s set heat_cool temps response: %s",
+                self._name,
+                str(response),
             )
-        if "heat" in target:
-            response = await self.hass.async_add_executor_job(
-                self._pykumo.set_heat_setpoint, target["heat"]
-            )
-            _LOGGER.debug(
-                "Kumo %s set %s temp response: %s", self._name, "heat", str(response)
-            )
+        else:
+            if "cool" in target:
+                response = await self.hass.async_add_executor_job(
+                    self._pykumo.set_cool_setpoint, target["cool"]
+                )
+                _LOGGER.debug(
+                    "Kumo %s set %s temp response: %s",
+                    self._name,
+                    "cool",
+                    str(response),
+                )
+            if "heat" in target:
+                response = await self.hass.async_add_executor_job(
+                    self._pykumo.set_heat_setpoint, target["heat"]
+                )
+                _LOGGER.debug(
+                    "Kumo %s set %s temp response: %s",
+                    self._name,
+                    "heat",
+                    str(response),
+                )
 
         self._schedule_refresh()
 
