@@ -1,6 +1,6 @@
 # Heat stage controller: control logic explained with scenarios
 
-Companion to [heat_stage_controller_design.md](heat_stage_controller_design.md), covering revision 5.2 of the controller. Written 2026-11-27, updated for revisions 5.1 and 5.2 on 2026-11-28.
+Companion to [heat_stage_controller_design.md](heat_stage_controller_design.md). Written 2026-11-27, updated for revisions 5.1 and 5.2 on 2026-11-28. Scenarios 1 to 10 and their charts show revision 5.2. Revision 6 (2026-11-30) changes only how assist runs the heat pump, and adds a taper stage after it; its winter scenarios are in the section "Revision 6: the heat pump in assist", and its full comparison is in the design doc, section 12.
 
 Every number and chart here comes from a simulation: the package's logic ported line by line to Python and run against a two-node room and floor model of the Living Room tuned to the observations in the design doc. The simulator and the script that regenerates every chart live in [`tools/heat_stage_sim/`](../tools/heat_stage_sim/). Read the results as behavior, not as forecasts.
 
@@ -197,6 +197,30 @@ The scenarios:
 - **Where the floor is at its cap** (35 °F and colder, scenarios 5 and 7), nothing changes: there is no headroom to push into.
 - **Scenario 8 is worse, but not like for like.** Its raise moved to 13:18 so that it still lands eight minutes after an assist run in revision 5.2; in revision 5.1 that run ended earlier, so the raise there starts recovery at once instead of waiting out the heat pump's off time. At the original 14:48 raise the two revisions were within two points (41% and 39% at setpoint).
 - **The cost is writes to the tekmar.** The floor minimum now steps between floor + 1 and floor + 2 each time the reading flickers between short and setpoint: 3 to 5 writes an hour between 40 and 45 °F, against almost none before.
+
+## Revision 6: the heat pump in assist
+
+Revision 6 gives the heat pump in assist a slow PI loop of its own: setpoint + learned offset + a trim that rises while the room reads short and falls while it does not, ± 0.5 °F while the room reads short or over, changed at most once every 10 minutes. Up to 5.2 assist flipped the heat pump between its own reading + 1 and − 1 on every flicker of the tekmar reading. When the room has held for 20 minutes and the trim has backed the heat pump off to −1.5 °F, a new `taper` stage steps it down one more degree and hands back to boost. The design doc, section 8, has the rules.
+
+The head's real run state cannot be observed (the Kumo entity's heating/idle status is derived from the setpoint), so the modeled compressor starts depend on a guess at the head's own thermostat; setpoint changes and turn-ons are what the controller itself sends. In each chart revision 5.2 is on the left and revision 6 on the right: room and outdoor temperature at the top, floor and floor minimum in the middle (the dotted line is the 85 °F cap), heat pump output and its setpoint relative to the room setpoint at the bottom. The background shows the stage.
+
+**Cold spell.** Six days at 68 °F, from a day in the 40s down to lows of 21 to 24 °F and highs of 32 to 35 °F. Both revisions climb the ladder over the first two days. Once the floor reaches its cap, revision 6 stays in assist around the clock and the heat pump modulates around 29% of its output, its setpoint changing about twice an hour; revision 5.2 keeps switching between assist and boost, with the setpoint flipping 11 times an hour. Revision 6's room makes a slow sawtooth of about ±0.75 °F, the limit of a loop on a whole-degree reading, and reads short 22% of the last two days against 36%.
+
+![Cold spell: revision 5.2 against revision 6](images/heat_stage_controller/rev6_cold_spell.png)
+
+**Back from away into the cold.** The same weather, 60 °F until 17:00, then 68 °F. Recovery runs until 18:08, assist takes over and holds for the rest of the four days with one turn-on in total; revision 5.2 turns the heat pump on 24 times and goes back into recovery five times.
+
+![Cold return: revision 5.2 against revision 6](images/heat_stage_controller/rev6_cold_return.png)
+
+**Back from away in mild weather (46 to 55 °F).** The floor has to climb back from 67 °F to about 78 °F, which takes the night at mild outdoor temperatures. Revision 6 keeps assist armed through it, the heat pump at about a fifth of its output, tapers at 08:05, hands back to boost at 08:20 and reaches radiant only at 13:42; revision 5.2 switches the heat pump on and off through the night and the room reads short half the time. On the following night both revisions re-arm the heat pump for short runs: radiant only discards the learned level at midday, and boost restarts from the floor reading in the evening.
+
+![Mild return: revision 5.2 against revision 6](images/heat_stage_controller/rev6_mild_return.png)
+
+**Back from away in boost weather (41 to 49 °F).** As the mild return, but colder: assist holds until 11:25 the next day while the floor climbs from 70 to 80 °F, then boost, release and radiant only follow; the heat pump is re-armed for short runs on later nights, as in revision 5.2, with 5 turn-ons in three days against 17.
+
+![Boost return: revision 5.2 against revision 6](images/heat_stage_controller/rev6_boost_return.png)
+
+Regenerate these with `python3 tools/heat_stage_sim/winter_report.py`, which also prints the stage timelines; `heat_pump_eval.py` prints the per-scenario comparison under four guesses at the head's behavior.
 
 ## Scenario 1: a cold front overnight
 

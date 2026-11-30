@@ -198,12 +198,19 @@ async def main(config_dir):
     s = st()
     check("assist: trim above taper_start_trim, no taper", s["stage"] == "assist" and s["hp_mode"] == "heat", s)
 
-    # 5. Trim has fallen to -1: assist -> taper, first step on entry
-    await setn(f"input_number.hsc_{lr}_hp_trim", -1.0)
+    # 4b. Trim at -1.2, still above taper_start_trim (-1.5): no taper
+    await setn(f"input_number.hsc_{lr}_hp_trim", -1.2)
     await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
     await run()
     s = st()
-    # taper_from = round(65 - 1 - 1) = 63, first step -> 62, floor 63 - ... taper_to = round(65 - 1 - 2) = 62
+    check("assist: trim -1.2 is above taper_start_trim, no taper", s["stage"] == "assist" and s["hp_mode"] == "heat", s)
+
+    # 5. Trim has fallen to -1.5: assist -> taper, first step on entry
+    await setn(f"input_number.hsc_{lr}_hp_trim", -1.5)
+    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
+    await run()
+    s = st()
+    # taper_from = round(65 - 1 - 1.5) = 63, taper_to = round(65 - 1 - 2.5) = 62: first step on entry -> 62
     check("assist->taper, first step on entry", s["stage"] == "taper" and s["hp_sp"] == 62 and s["floor_min"] == 79, s)
 
     # 6. Room reads short in taper -> back to assist, trim kept
@@ -211,11 +218,11 @@ async def main(config_dir):
     await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
     await run()
     s = st()
-    check("taper->assist on a short reading, trim kept", s["stage"] == "assist" and abs(s["trim"] - (-1.0)) < 0.2, s)
+    check("taper->assist on a short reading, trim kept", s["stage"] == "assist" and abs(s["trim"] - (-1.5)) < 0.2, s)
 
     # 7. Taper complete -> boost, heat pump off, integrator carry 30, level raised to floor
     await setn("input_number.t_living_room_room", 65)
-    await setn(f"input_number.hsc_{lr}_hp_trim", -1.0)
+    await setn(f"input_number.hsc_{lr}_hp_trim", -1.5)
     await stage("taper", minutes_ago=16)
     await run()
     s = st()

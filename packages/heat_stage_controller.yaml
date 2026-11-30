@@ -308,11 +308,11 @@ automation:
   #                 floor minimum sits a degree above the floor reading, so
   #                 the radiant is pushed while the heat pump helps.
   #   taper         Assist has gone 20 minutes without a short reading and the
-  #                 trim has backed the heat pump off by itself. Step the
-  #                 heat pump setpoint down 1 F every 15 minutes to 2 F under
-  #                 where the trim started, then hand back to boost and turn
-  #                 the heat pump off. If the room reads short, back to
-  #                 assist with the trim as it was.
+  #                 trim has backed the heat pump off by itself (to -1.5 F).
+  #                 Step the heat pump setpoint down 1 F every 15 minutes to
+  #                 setpoint + offset - 2.5 F (usually one step), then hand
+  #                 back to boost and turn the heat pump off. If the room
+  #                 reads short, back to assist with the trim as it was.
   #   recovery      Room is 2 F or more short (a setpoint step, or a drift the
   #                 radiant cannot hold). Heat pump runs to 1 F short of
   #                 setpoint, then always hands off to assist.
@@ -390,7 +390,6 @@ automation:
           integral_decay_at_setpoint: 0.25  # degree-minutes lost per minute at setpoint
           staging_integrator_minimum: -30   # most excess the staging integrator will remember
           assist_hold_minutes: 20           # assist ends this long after the room last read short
-          assist_call_delta: 1              # heat pump setpoint offset from its own reading in assist
           level_settling_minutes: 45        # floor level does not learn for this long after boost starts
           integral_minutes_per_degree: 90   # floor level moves 1 F per this many degree-minutes of error
           floor_behind_margin: 1            # floor this far under the level = radiant is behind
@@ -413,9 +412,9 @@ automation:
           trim_proportional_step: 0.5       # heat pump setpoint nudge (F) while the room reads short or over
           trim_min: -3                      # trim limits
           trim_max: 2
-          taper_start_trim: -1              # assist tapers only once the trim has fallen to this
+          taper_start_trim: -1.5            # assist tapers only once the trim has fallen to this
           taper_step_minutes: 15            # taper lowers the heat pump setpoint 1 F per this many minutes
-          taper_end_trim: -2                # ...down to setpoint + offset + this, held for one more step
+          taper_end_trim: -2.5              # ...down to setpoint + offset + this, held for one more step
 
         - id: den
           heat_pump: climate.den
@@ -436,7 +435,6 @@ automation:
           integral_decay_at_setpoint: 0.25
           staging_integrator_minimum: -30
           assist_hold_minutes: 20
-          assist_call_delta: 1
           level_settling_minutes: 45
           integral_minutes_per_degree: 90
           floor_behind_margin: 1
@@ -458,9 +456,9 @@ automation:
           trim_proportional_step: 0.5
           trim_min: -3
           trim_max: 2
-          taper_start_trim: -1
+          taper_start_trim: -1.5
           taper_step_minutes: 15
-          taper_end_trim: -2
+          taper_end_trim: -2.5
 
     actions:
       - repeat:
@@ -1022,18 +1020,13 @@ automation:
                     # probably not needed. Step it down instead of switching
                     # it off (up to revision 5.2 assist went straight to
                     # boost here and the heat pump was turned off).
-                    # Not while the floor is at its cap (within 1 F, the same
-                    # test as radiant_behind): the radiant has nothing more
-                    # to give, so the heat pump stays armed and the trim keeps
-                    # modulating it, down to trim_min if the room is warm.
-                    # If the room reads over, the floor minimum drops under
-                    # the floor, the floor leaves the cap and taper can follow.
+                    # In real cold the trim stays above taper_start_trim, so
+                    # assist holds and the heat pump keeps modulating.
                     - conditions:
                         - "{{ stage == 'assist' }}"
                         - "{{ error < 1 }}"
                         - "{{ minutes_since_last_short >= zone.assist_hold_minutes }}"
                         - "{{ heat_pump_trim <= zone.taper_start_trim }}"
-                        - "{{ floor_temp < floor_cap - 1 }}"
                       sequence:
                         - action: script.hsc_set_stage
                           data:

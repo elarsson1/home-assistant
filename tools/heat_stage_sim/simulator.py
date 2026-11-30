@@ -54,10 +54,9 @@ DEFAULT_TUNABLES = dict(
     trim_proportional_step=0.5,
     trim_min=-3,
     trim_max=2,
-    taper_start_trim=-1,
-    taper_needs_floor_headroom=True,
+    taper_start_trim=-1.5,
     taper_step_minutes=15,
-    taper_end_trim=-2,
+    taper_end_trim=-2.5,
 )
 
 # Tunables that differed in earlier revisions
@@ -321,13 +320,11 @@ class HeatStageController:
             self.set_stage(minute, "assist")
         elif (stage == "assist" and error < 1 and self.revision in TRIM_REVISIONS
               and minutes_since_last_short >= tun["assist_hold_minutes"]
-              and self.heat_pump_trim <= tun["taper_start_trim"]
-              and not (tun["taper_needs_floor_headroom"] and floor_temp >= floor_cap - 1)):
+              and self.heat_pump_trim <= tun["taper_start_trim"]):
             # Revision 6: the room has held and the trim has backed the heat
             # pump off by itself; step it down in taper instead of switching
-            # it off. Not while the floor is at its cap: the radiant has
-            # nothing more to give, so the heat pump stays armed and the trim
-            # keeps modulating it (down to trim_min if the room is warm).
+            # it off. In real cold the trim stays above taper_start_trim, so
+            # assist holds and the heat pump keeps modulating.
             self.set_stage(minute, "taper")
         elif stage == "taper" and minutes_in_stage >= taper_minutes_needed:
             # Revision 6: the heat pump has been stepped down to its last
