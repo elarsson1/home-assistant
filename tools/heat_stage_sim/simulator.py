@@ -54,6 +54,7 @@ DEFAULT_TUNABLES = dict(
     level_settle_minutes_per_degree=120,
     level_over_minutes_per_degree=30,
     heat_pump_proportional_step=0.5,
+    heat_pump_over_step=2,       # revision 6.1: heat pump setpoint step down while the room reads over
     trim_min=-3,                 # revision 6 only (the trim)
     trim_max=2,
     taper_start_backoff=-1.5,
@@ -496,20 +497,16 @@ class HeatStageController:
             self.set_heat_pump(minute, devices, "heat",
                                round_like_jinja(setpoint - tun["recovery_stop_error"] + offset))
         elif stage == "assist" and self.revision in LEVEL_REVISIONS:
-            # Revision 6.1: level (I) + nudge while the room reads short or over
-            # (P), inside a window around the head's own reading.
-            # Experiments, off by default (not in the package):
-            # assist_over_to_bottom sends the head to the bottom of the window
-            # while the room reads over; heat_pump_over_step sets a larger
-            # nudge for the over side.
-            if error <= -1 and tun.get("assist_over_to_bottom", False):
-                command = round_like_jinja(heat_pump_reading - tun["heat_pump_window_lag"])
-            else:
-                nudge = (tun["heat_pump_proportional_step"] if error >= 1
-                         else -tun.get("heat_pump_over_step", tun["heat_pump_proportional_step"]) if error <= -1 else 0)
-                command = round_like_jinja(
-                    min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["heat_pump_window_lag"]),
-                        heat_pump_reading + tun["heat_pump_window_lead"]))
+            # Revision 6.1: level (I) + an asymmetric nudge (P): +0.5 F while
+            # the room reads short, -2 F while it reads over, inside a window
+            # around the head's own reading. The large over-side step stops
+            # the overshoot after a sag without the level having to learn a
+            # transient.
+            nudge = (tun["heat_pump_proportional_step"] if error >= 1
+                     else -tun["heat_pump_over_step"] if error <= -1 else 0)
+            command = round_like_jinja(
+                min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["heat_pump_window_lag"]),
+                    heat_pump_reading + tun["heat_pump_window_lead"]))
             self.set_heat_pump(minute, devices, "heat", command)
         elif stage == "assist" and self.revision in TRIM_REVISIONS:
             # Revision 6: setpoint + learned offset + trim (I), + or - a

@@ -208,6 +208,17 @@ async def main(config_dir):
     s = st()
     check("reconnect: level re-seeded (63.5), setpoint back to 64", s["level"] == 63.5 and s["hp_sp"] == 64, s)
 
+    # 5b. Room reads over: the setpoint steps down heat_pump_over_step (2 F)
+    # from the level, within the window: 64 - 2 = 62
+    await setn(f"input_number.hsc_{lr}_hp_level", 64)
+    await setn("input_number.t_living_room_room", 66)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("assist, room over: setpoint level - 2 (62), the asymmetric P step", s["stage"] == "assist"
+          and s["hp_sp"] == 62, s)
+    await setn(f"input_number.hsc_{lr}_hp_level", 63.5)
+
     # 6. Room at setpoint for 30 minutes, level -0.5 from setpoint + offset (64):
     # not backed off enough, no taper
     await setn("input_number.t_living_room_room", 65)
@@ -270,6 +281,15 @@ async def main(config_dir):
     check("recovery in a dropout: setpoint head reading + gap (73)", s["stage"] == "recovery" and s["hp_sp"] == 73, s)
     await setn("input_number.t_living_room_hp", 63)
     await setn("input_number.t_living_room_room", 64)
+
+    # 12b. A level left at 40 (a new helper on deploy) while already in assist
+    # is far outside the window: re-seeded before the setpoint is built
+    await stage("assist", minutes_ago=30)
+    await setn(f"input_number.hsc_{lr}_hp_level", 40)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("deploy: level 40 in assist re-seeded (63.5), setpoint 64", s["level"] == 63.5 and s["hp_sp"] == 64, s)
 
     # 13. Radiant off in taper turns the heat pump off
     await stage("taper", minutes_ago=1)
