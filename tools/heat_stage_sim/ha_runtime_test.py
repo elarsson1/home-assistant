@@ -4,7 +4,7 @@ Boots Home Assistant in-process with packages/heat_stage_controller.yaml and
 stand-in entities under the same entity IDs (generic thermostats for the
 Mitsubishi heads and the tekmar air and floor entities, template sensors for
 the room and outdoor readings), then drives the actual automation through the
-revision 6 cases and checks the stage, heat pump and floor minimum after each
+revision 6.1 cases and checks the stage, heat pump and floor minimum after each
 run. Time-based rules are exercised by back-dating the helper timestamps.
 
 The simulator checks the logic; this checks that the YAML and its templates
@@ -130,7 +130,7 @@ async def main(config_dir):
         return dict(stage=hass.states.get(f"input_select.hsc_{zone}_stage").state,
                     hp_mode=hp.state, hp_sp=hp.attributes.get("temperature"),
                     floor_min=fl.attributes.get("temperature"),
-                    trim=float(hass.states.get(f"input_number.hsc_{zone}_hp_trim").state),
+                    level=float(hass.states.get(f"input_number.hsc_{zone}_hp_level").state),
                     integral=float(hass.states.get(f"input_number.hsc_{zone}_integral").state),
                     offset=float(hass.states.get(f"input_number.hsc_{zone}_hp_offset").state),
                     last_change=hass.states.get(f"input_datetime.hsc_{zone}_hp_last_change").state)
@@ -146,106 +146,132 @@ async def main(config_dir):
         await set_ago(f"input_datetime.hsc_{zone}_stage_since", minutes_ago)
 
     lr = "living_room"
-    # Common setup: enabled, setpoint 65, room 64 (1 F short), heat pump reads 63, floor 78, outdoor 32
+    stamp = f"input_datetime.hsc_{lr}_hp_last_change"
+    # Setup: zone enabled, setpoint 65, room 64 (1 F short), head reading 63,
+    # floor 78, outdoor 32 (no freeze rest), learned offset -1 (= 63 - 64).
     await call("input_boolean", "turn_on", {"entity_id": "input_boolean.hsc_living_room_enabled"})
     await setn(f"input_number.hsc_{lr}_hp_offset", -1.0)
     await setn(f"input_number.hsc_{lr}_floor_level", 79)
-    await setn(f"input_number.hsc_{lr}_hp_trim", 0)
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 600)
+    await setn(f"input_number.hsc_{lr}_hp_level", 60)
+    await set_ago(stamp, 600)
     await set_ago(f"input_datetime.hsc_{lr}_last_short", 1)
 
-    # 1. boost -> assist: integrator at 60, room short. The stand-in heat pump
-    # has just booted, so it cannot pass the 15-minute off time; start it in
-    # heat mode (as when resting in freeze-risk weather).
+    # 1. boost -> assist. The stand-in head has just booted, so it cannot pass
+    # the 15-minute off time; start it in heat mode (as when resting).
     await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room", "hvac_mode": "heat"})
     await call("climate", "set_temperature", {"entity_id": "climate.living_room", "temperature": 61})
     await stage("boost", minutes_ago=120)
     await setn(f"input_number.hsc_{lr}_integral", 60)
-    await setn(f"input_number.hsc_{lr}_hp_trim", -2.5)
     await run()
     s = st()
-    # setpoint 65 + offset (-1, frozen? not yet: learned this run in boost) + trim 0 + nudge 0.5
-    check("boost->assist, heat pump at setpoint + offset + trim + nudge (65 - 1 + 0 + 0.5)", s["stage"] == "assist"
-          and s["hp_mode"] == "heat" and s["hp_sp"] in (64, 65) and s["trim"] == 0 and s["floor_min"] == 79, s)
-    check("boost->assist: change stamped", s["last_change"][:10] == dt_util.now().strftime("%Y-%m-%d"), s)
+    check("boost->assist: level seeded at head reading + gap - 0.5 (63 + 1 - 0.5)", s["stage"] == "assist"
+          and s["level"] == 63.5 and s["floor_min"] == 79, s)
+    check("boost->assist: setpoint level + nudge (63.5 + 0.5 = 64), change stamped", s["hp_mode"] == "heat"
+          and s["hp_sp"] == 64 and s["last_change"][:10] == dt_util.now().strftime("%Y-%m-%d"), s)
 
-    # 2. In assist, room still short: rate limit holds the setpoint for 10 minutes
-    first_sp = s["hp_sp"]
-    await setn(f"input_number.hsc_{lr}_hp_trim", 1.6)   # would ask for 65 + (-1) + 1.6 + 0.5 = 66
+    # 2. Rate limit and the window: a level of 66 asks for 66.5, clamped to the
+    # head's reading + 2 = 65, and held back for 10 minutes.
+    await setn(f"input_number.hsc_{lr}_hp_level", 66)
     await run()
     s = st()
-    check("assist: change within 10 minutes is held back", s["hp_sp"] == first_sp and s["stage"] == "assist", s)
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
+    check("assist: change within 10 minutes is held back", s["hp_sp"] == 64 and s["stage"] == "assist", s)
+    check("assist: level does not rise past the top of the window (anti-windup)", s["level"] == 66, s)
+    await set_ago(stamp, 11)
     await run()
     s = st()
-    check("assist: change allowed after 10 minutes", s["hp_sp"] == 66 and s["trim"] > 1.6, s)
+    check("assist: after 10 minutes, clamped to the head's reading + 2 (65)", s["hp_sp"] == 65, s)
 
-    # 3. Offset frozen in assist: heat pump reading far from offset does not move it
-    off_before = s["offset"]
-    await setn("input_number.t_living_room_hp", 65)  # reading - room = +1, vs offset -1
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
+    # 3. The window follows the head's reading
+    await setn("input_number.t_living_room_hp", 64)
+    await set_ago(stamp, 11)
     await run()
     s = st()
-    check("assist: offset frozen", s["offset"] == off_before, s)
+    check("assist: head reads 64, window top moves to 66", s["hp_sp"] == 66, s)
     await setn("input_number.t_living_room_hp", 63)
 
-    # 4. Room at setpoint 20+ minutes, trim still high: stays in assist (no taper)
+    # 4. Dropout: the head reports its internal sensor, 72 (expected 63 +/- 3:
+    # untrusted). The level is re-seeded in that frame and nothing is learned.
+    offset_before = st()["offset"]
+    await setn("input_number.t_living_room_hp", 72)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("dropout: level re-seeded in the head's frame (72 + 1 - 0.5)", s["level"] == 72.5, s)
+    check("dropout: setpoint 73, the head still heats on its internal sensor", s["hp_sp"] == 73, s)
+    check("dropout: offset not learned from an untrusted reading", s["offset"] == offset_before, s)
+
+    # 5. Reconnect: the head reads 63 again. The level is far outside the
+    # window, so it is re-seeded (63.5) and the setpoint comes back to 64.
+    await setn("input_number.t_living_room_hp", 63)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("reconnect: level re-seeded (63.5), setpoint back to 64", s["level"] == 63.5 and s["hp_sp"] == 64, s)
+
+    # 6. Room at setpoint for 30 minutes, level -0.5 from setpoint + offset (64):
+    # not backed off enough, no taper
     await setn("input_number.t_living_room_room", 65)
     await set_ago(f"input_datetime.hsc_{lr}_last_short", 30)
-    await setn(f"input_number.hsc_{lr}_hp_trim", 0.5)
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
+    await set_ago(stamp, 11)
     await run()
     s = st()
-    check("assist: trim above taper_start_trim, no taper", s["stage"] == "assist" and s["hp_mode"] == "heat", s)
+    check("assist: level 63.5 is only 0.5 under setpoint + offset, no taper", s["stage"] == "assist", s)
 
-    # 4b. Trim at -1.2, still above taper_start_trim (-1.5): no taper
-    await setn(f"input_number.hsc_{lr}_hp_trim", -1.2)
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
+    # 7. Level 62.4, 1.6 under setpoint + offset: assist -> taper, first step on
+    # entry, from round(62.4) = 62 to the head's reading - 2 = 61
+    await setn(f"input_number.hsc_{lr}_hp_level", 62.4)
+    await set_ago(stamp, 11)
     await run()
     s = st()
-    check("assist: trim -1.2 is above taper_start_trim, no taper", s["stage"] == "assist" and s["hp_mode"] == "heat", s)
+    check("assist->taper, first step on entry (62 -> 61)", s["stage"] == "taper" and s["hp_sp"] == 61
+          and s["floor_min"] == 79, s)
 
-    # 5. Trim has fallen to -1.5: assist -> taper, first step on entry
-    await setn(f"input_number.hsc_{lr}_hp_trim", -1.5)
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
-    await run()
-    s = st()
-    # taper_from = round(65 - 1 - 1.5) = 63, taper_to = round(65 - 1 - 2.5) = 62: first step on entry -> 62
-    check("assist->taper, first step on entry", s["stage"] == "taper" and s["hp_sp"] == 62 and s["floor_min"] == 79, s)
-
-    # 6. Room reads short in taper -> back to assist, trim kept
+    # 8. Room reads short in taper: back to assist, level kept
     await setn("input_number.t_living_room_room", 64)
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
+    await set_ago(stamp, 11)
     await run()
     s = st()
-    check("taper->assist on a short reading, trim kept", s["stage"] == "assist" and abs(s["trim"] - (-1.5)) < 0.2, s)
+    check("taper->assist on a short reading, level kept", s["stage"] == "assist" and abs(s["level"] - 62.4) < 0.05, s)
 
-    # 7. Taper complete -> boost, heat pump off, integrator carry 30, level raised to floor
+    # 9. Taper complete: boost, heat pump off, integrator carry 30
     await setn("input_number.t_living_room_room", 65)
-    await setn(f"input_number.hsc_{lr}_hp_trim", -1.5)
+    await setn(f"input_number.hsc_{lr}_hp_level", 62.4)
     await stage("taper", minutes_ago=16)
     await run()
     s = st()
     check("taper->boost after its steps, heat pump off, carry 30", s["stage"] == "boost" and s["hp_mode"] == "off"
           and s["integral"] == 30, s)
 
-    # 8. Recovery -> assist seeds the trim; 2 F short in taper goes to recovery
+    # 10. 2 F gap in taper: recovery, setpoint head reading + gap (63 + 2)
     await stage("taper", minutes_ago=1)
     await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room", "hvac_mode": "heat"})
     await setn("input_number.t_living_room_room", 63)
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
+    await set_ago(stamp, 11)
     await run()
     s = st()
-    check("taper->recovery on a 2 F gap", s["stage"] == "recovery" and s["hp_mode"] == "heat" and s["hp_sp"] == 63, s)
-    await setn(f"input_number.hsc_{lr}_hp_trim", 1.7)
+    check("taper->recovery: setpoint head reading + gap (65)", s["stage"] == "recovery" and s["hp_sp"] == 65, s)
+
+    # 11. Recovery -> assist re-seeds the level
     await setn("input_number.t_living_room_room", 64)
     await stage("recovery", minutes_ago=20)
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
+    await set_ago(stamp, 11)
     await run()
     s = st()
-    check("recovery->assist, trim reset to assist_start_trim", s["stage"] == "assist" and s["trim"] == 0, s)
+    check("recovery->assist: level re-seeded (63.5), setpoint 64", s["stage"] == "assist" and s["level"] == 63.5
+          and s["hp_sp"] == 64, s)
 
-    # 9. Radiant off in taper turns the heat pump off
+    # 12. Recovery during a dropout: still relative to what the head reads (70 + 3)
+    await stage("recovery", minutes_ago=1)
+    await setn("input_number.t_living_room_room", 62)
+    await setn("input_number.t_living_room_hp", 70)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("recovery in a dropout: setpoint head reading + gap (73)", s["stage"] == "recovery" and s["hp_sp"] == 73, s)
+    await setn("input_number.t_living_room_hp", 63)
+    await setn("input_number.t_living_room_room", 64)
+
+    # 13. Radiant off in taper turns the heat pump off
     await stage("taper", minutes_ago=1)
     await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room_radiant", "hvac_mode": "off"})
     await run()
@@ -254,36 +280,49 @@ async def main(config_dir):
           and s["floor_min"] == 0, s)
     await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room_radiant", "hvac_mode": "heat"})
 
-    # 10. Freeze rest is rate limited too, turn-on is not
+    # 14. Freeze rest at setpoint - 3, no offset; turning on is not delayed
     await setn("input_number.t_outdoor", 10)
     await stage("radiant_only", minutes_ago=600)
     await setn(f"input_number.hsc_{lr}_integral", 0)
     await setn("input_number.t_living_room_room", 66)
     await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room", "hvac_mode": "off"})
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 1)
+    await set_ago(stamp, 1)
     await run()
     s = st()
-    check("freeze rest: heat pump turned on at setpoint - 3 + offset, not delayed", s["hp_mode"] == "heat"
-          and s["hp_sp"] == 61 and s["stage"] == "radiant_only", s)
-    await call("climate", "set_temperature", {"entity_id": "climate.living_room_radiant", "temperature": 67})
-    await run()
-    s = st()
-    check("freeze rest: setpoint raise held back by the rate limit", s["hp_sp"] == 61, s)
-    await set_ago(f"input_datetime.hsc_{lr}_hp_last_change", 11)
-    await run()
-    s = st()
-    check("freeze rest: follows after 10 minutes", s["hp_sp"] == 63, s)
+    check("freeze rest: turned on at setpoint - 3 (62), not delayed", s["hp_mode"] == "heat" and s["hp_sp"] == 62
+          and s["stage"] == "radiant_only", s)
 
-    # 10b. A last-change stamp in the future does not block changes
-    await call("input_datetime", "set_datetime", {"entity_id": f"input_datetime.hsc_{lr}_hp_last_change",
+    # 15. The rest setpoint does not move when the learned offset does
+    await setn(f"input_number.hsc_{lr}_hp_offset", -2.5)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("freeze rest: constant when the offset moves", s["hp_sp"] == 62, s)
+    await setn(f"input_number.hsc_{lr}_hp_offset", -1.0)
+
+    # 16. A setpoint raise moves the rest, subject to the rate limit
+    await set_ago(stamp, 1)
+    await call("climate", "set_temperature", {"entity_id": "climate.living_room_radiant", "temperature": 67})
+    await settle()
+    await run()
+    s = st()
+    check("freeze rest: setpoint raise held back by the rate limit", s["hp_sp"] == 62, s)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("freeze rest: follows after 10 minutes (64)", s["hp_sp"] == 64, s)
+
+    # 17. A last-change stamp in the future does not block a change
+    await call("input_datetime", "set_datetime", {"entity_id": stamp,
                "timestamp": (dt_util.now() + timedelta(hours=6)).timestamp()})
     await call("climate", "set_temperature", {"entity_id": "climate.living_room_radiant", "temperature": 68})
     await settle()
     await run()
     s = st()
-    check("future last-change stamp does not block a change (63 -> recovery 66)", s["hp_sp"] == 66, s)
+    check("future last-change stamp does not block a change (recovery 63 + 2 = 65)", s["stage"] == "recovery"
+          and s["hp_sp"] == 65, s)
 
-    # 11. Den disabled throughout: untouched
+    # 18. Den disabled throughout: untouched
     d = st("den")
     check("den disabled: untouched", d["hp_mode"] == "off" and d["floor_min"] == 0, d)
 

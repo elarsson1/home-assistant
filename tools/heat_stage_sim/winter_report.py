@@ -1,15 +1,18 @@
-"""Winter scenarios for revision 6: a cold spell the radiant cannot carry, a
+"""Winter scenarios for revision 6.1: a cold spell the radiant cannot carry, a
 return from away into it, and returns from away in weather where the heat
 pump should not be needed (mild) or should hand back to boost (boost).
 
 For each scenario and revision it prints the stage timeline, per-day stage
 hours, floor and heat pump behavior, and whether the controller left assist
 when it should have, and writes a chart per scenario (revision 5.2 left,
-revision 6 right) to docs/images/heat_stage_controller/.
+revision 6.1 right) to docs/images/heat_stage_controller/. The head is the
+realistic one (hass-kumo's F/C table, and an MHK2 that reads up to 1 F
+relatively colder while the head heats); --ideal uses the plain model.
 
 Usage, from the repo root (matplotlib needed for the charts):
   python3 tools/heat_stage_sim/winter_report.py
   python3 tools/heat_stage_sim/winter_report.py --no-figures
+  python3 tools/heat_stage_sim/winter_report.py --ideal
 """
 import argparse
 import os
@@ -25,7 +28,8 @@ from heat_pump_eval import heat_pump_metrics  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 FIGURE_DIR = os.path.join(REPO, "docs", "images", "heat_stage_controller")
-REVISIONS = ("5.2", "6")
+REVISIONS = ("5.2", "6.1")
+REALISTIC = dict(MITSUBISHI_TABLE=True, HEATING_SENSOR_SHIFT=-1.0)
 STAGES = ("radiant_only", "release", "boost", "assist", "taper", "recovery")
 STAGE_COLORS = {"radiant_only": "#c9c8c2", "release": "#9b6bd3", "boost": "#2a78d6", "assist": "#e8743b",
                 "taper": "#f2b134", "recovery": "#1fa67a"}
@@ -160,6 +164,7 @@ def plot(plt, scenario, runs, path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-figures", action="store_true")
+    parser.add_argument("--ideal", action="store_true", help="plain head model instead of the realistic one")
     args = parser.parse_args()
     plt = None
     if not args.no_figures:
@@ -171,7 +176,7 @@ def main():
         runs = {}
         for revision in REVISIONS:
             rows, changes = simulate(scenario.schedule, scenario.minutes, warmup_minutes=scenario.warmup_minutes,
-                                     revision=revision)
+                                     revision=revision, heat_pump_model=None if args.ideal else REALISTIC)
             runs[revision] = (rows, changes)
             report(scenario, revision, rows, changes)
             if scenario.key in ("cold_spell", "cold_return"):
@@ -184,7 +189,7 @@ def main():
                       f"{w['compressor_starts_per_hour']:.2f} modeled starts/h, {w['turn_ons']} turn-ons; "
                       f"reads short {w['reads_short']:.0%}, over {w['reads_over']:.0%}, mean {w['mean_error']:+.2f} F")
         if plt:
-            path = os.path.join(FIGURE_DIR, f"rev6_{scenario.key}.png")
+            path = os.path.join(FIGURE_DIR, f"rev61_{scenario.key}.png")
             plot(plt, scenario, runs, path)
             print(f"  chart: {os.path.relpath(path, REPO)}")
 

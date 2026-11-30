@@ -49,27 +49,27 @@ DEFAULT_TUNABLES = dict(
     offset_max_deviation=3,
     # Revision 6: the heat pump in assist and taper
     heat_pump_min_minutes_between_changes=10,
-    assist_start_trim=0,
-    trim_rise_minutes_per_degree=30,
-    trim_settle_minutes_per_degree=120,
-    trim_over_minutes_per_degree=30,
-    trim_proportional_step=0.5,
-    trim_min=-3,
+    assist_start_bias=-0.5,
+    level_rise_minutes_per_degree=30,
+    level_settle_minutes_per_degree=120,
+    level_over_minutes_per_degree=30,
+    heat_pump_proportional_step=0.5,
+    trim_min=-3,                 # revision 6 only (the trim)
     trim_max=2,
-    taper_start_trim=-1.5,
+    taper_start_backoff=-1.5,
     taper_step_minutes=15,
-    taper_end_trim=-2.5,
+    taper_end_trim=-2.5,         # revision 6 only
     # Revision 6.1: the heat pump level, in the head's own frame
-    hp_window_lead=2,            # heat pump command at most this far above the head's reading
-    hp_window_lag=2,             # ...and at most this far below it
+    heat_pump_window_lead=2,            # heat pump command at most this far above the head's reading
+    heat_pump_window_lag=2,             # ...and at most this far below it
     taper_end_below_reading=2,   # taper steps down to the head's reading minus this
     recovery_min_lead=2,         # recovery asks for at least the head's reading plus this
 )
 
 # Tunables that differed in earlier revisions
 REVISION_TUNABLES = {
-    "6.1": {"assist_start_trim": -0.5},
-    "6": {},
+    "6.1": {},
+    "6": {"assist_start_bias": 0},          # simulated candidate, never deployed
     "5.2": {},
     "5.1": {"floor_max_lead": 1},
     "5": {"floor_max_lead": 1},
@@ -117,7 +117,7 @@ def round_like_jinja(value):
 class HeatStageController:
     """State and logic of one zone of the heat stage controller."""
 
-    def __init__(self, mode="full", tunables=None, revision="6"):
+    def __init__(self, mode="full", tunables=None, revision="6.1"):
         # mode "full": the controller as written
         # mode "nudge_only": no stored level; the floor minimum is built on
         #     the floor reading (floor reading + nudge, same window)
@@ -285,11 +285,11 @@ class HeatStageController:
         # taper resumes assist where it was.
         if self.revision in TRIM_REVISIONS and stage == "assist":
             if interval_error >= 1:
-                trim_rate = 1 / tun["trim_rise_minutes_per_degree"]
+                trim_rate = 1 / tun["level_rise_minutes_per_degree"]
             elif interval_error <= -1:
-                trim_rate = -1 / tun["trim_over_minutes_per_degree"]
+                trim_rate = -1 / tun["level_over_minutes_per_degree"]
             else:
-                trim_rate = -1 / tun["trim_settle_minutes_per_degree"]
+                trim_rate = -1 / tun["level_settle_minutes_per_degree"]
             if self.revision in LEVEL_REVISIONS:
                 # Revision 6.1: the level is the head setpoint itself, in the
                 # head's own frame.
@@ -302,12 +302,12 @@ class HeatStageController:
                 #    direction it is moving (anti-windup).
                 change = trim_rate * minutes_since_last_run
                 anchor = heat_pump_reading + error
-                far_outside = (self.heat_pump_level > heat_pump_reading + tun["hp_window_lead"] + 1
-                               or self.heat_pump_level < heat_pump_reading - tun["hp_window_lag"] - 1)
-                at_top = self.heat_pump_level >= heat_pump_reading + tun["hp_window_lead"]
-                at_bottom = self.heat_pump_level <= heat_pump_reading - tun["hp_window_lag"]
+                far_outside = (self.heat_pump_level > heat_pump_reading + tun["heat_pump_window_lead"] + 1
+                               or self.heat_pump_level < heat_pump_reading - tun["heat_pump_window_lag"] - 1)
+                at_top = self.heat_pump_level >= heat_pump_reading + tun["heat_pump_window_lead"]
+                at_bottom = self.heat_pump_level <= heat_pump_reading - tun["heat_pump_window_lag"]
                 if not heat_pump_reading_trusted or far_outside:
-                    self.heat_pump_level = float(anchor + tun["assist_start_trim"])
+                    self.heat_pump_level = float(anchor + tun["assist_start_bias"])
                 elif not (change > 0 and at_top) and not (change < 0 and at_bottom):
                     self.heat_pump_level = round(self.heat_pump_level + change, 2)
             else:
@@ -320,23 +320,23 @@ class HeatStageController:
         if self.revision in LEVEL_REVISIONS:
             # Revision 6.1: from the level, inside the window, down to the head's
             # reading - taper_end_below_reading (satisfied on its own sensor)
-            taper_start = round_like_jinja(min(max(self.heat_pump_level, heat_pump_reading - tun["hp_window_lag"]),
-                                               heat_pump_reading + tun["hp_window_lead"]))
+            taper_start = round_like_jinja(min(max(self.heat_pump_level, heat_pump_reading - tun["heat_pump_window_lag"]),
+                                               heat_pump_reading + tun["heat_pump_window_lead"]))
             taper_end = round_like_jinja(heat_pump_reading - tun["taper_end_below_reading"])
             # Backed off: the level is well under where the head would hold
             # the room at setpoint, setpoint + offset. The offset keeps
             # learning in every stage in 6.1 and only decides when to taper;
             # it never sets a command.
             heat_pump_backed_off = (heat_pump_reading_trusted
-                                    and self.heat_pump_level - (setpoint + offset) <= tun["taper_start_trim"])
+                                    and self.heat_pump_level - (setpoint + offset) <= tun["taper_start_backoff"])
         else:
             taper_start = round_like_jinja(setpoint + offset + self.heat_pump_trim)
             taper_end = round_like_jinja(setpoint + offset + tun["taper_end_trim"])
-            heat_pump_backed_off = self.heat_pump_trim <= tun["taper_start_trim"]
+            heat_pump_backed_off = self.heat_pump_trim <= tun["taper_start_backoff"]
         taper_minutes_needed = tun["taper_step_minutes"] * max(taper_start - taper_end, 0)
         # Revision 6.1: where assist starts the level: the head's reading plus
         # the gap the tekmar sees, i.e. the head setpoint that would close it
-        assist_level_start = heat_pump_reading + error + tun["assist_start_trim"]
+        assist_level_start = heat_pump_reading + error + tun["assist_start_bias"]
 
         # Revision 5.1, release stage: where the floor minimum steps down from
         # (the level, but no higher than the top of the window), and how long
@@ -379,8 +379,9 @@ class HeatStageController:
             if floor_minimum_now <= 0 and self.mode == "full":
                 self.learned_floor_level = float(floor_temp)
             # Revision 6: assist starts the trim afresh
-            self.heat_pump_trim = float(tun["assist_start_trim"])
-            self.heat_pump_level = float(assist_level_start)
+            self.heat_pump_trim = float(tun["assist_start_bias"])
+            if self.revision in LEVEL_REVISIONS:
+                self.heat_pump_level = float(assist_level_start)
             self.set_stage(minute, "assist")
         elif recovery_done and floor_minimum_now > 0:
             # Revision 4.1
@@ -390,15 +391,16 @@ class HeatStageController:
             self.set_stage(minute, "radiant_only")
         elif (stage == "boost" and error >= 1
               and integrator >= tun["assist_start_degree_minutes"] and heat_pump_can_start):
-            self.heat_pump_trim = float(tun["assist_start_trim"])
-            self.heat_pump_level = float(assist_level_start)
+            self.heat_pump_trim = float(tun["assist_start_bias"])
+            if self.revision in LEVEL_REVISIONS:
+                self.heat_pump_level = float(assist_level_start)
             self.set_stage(minute, "assist")
         elif (stage == "assist" and error < 1 and self.revision in TRIM_REVISIONS
               and minutes_since_last_short >= tun["assist_hold_minutes"]
               and heat_pump_backed_off):
             # Revision 6: the room has held and the trim has backed the heat
             # pump off by itself; step it down in taper instead of switching
-            # it off. In real cold the trim stays above taper_start_trim, so
+            # it off. In real cold the trim stays above taper_start_backoff, so
             # assist holds and the heat pump keeps modulating.
             self.set_stage(minute, "taper")
         elif stage == "taper" and minutes_in_stage >= taper_minutes_needed:
@@ -445,8 +447,8 @@ class HeatStageController:
             floor_level = self.learned_floor_level if self.learned_floor_level > 0 else floor_temp
         # Revision 6: the trim (6.1: the level) may have just been set by a stage change
         if self.revision in LEVEL_REVISIONS:
-            taper_start = round_like_jinja(min(max(self.heat_pump_level, heat_pump_reading - tun["hp_window_lag"]),
-                                               heat_pump_reading + tun["hp_window_lead"]))
+            taper_start = round_like_jinja(min(max(self.heat_pump_level, heat_pump_reading - tun["heat_pump_window_lag"]),
+                                               heat_pump_reading + tun["heat_pump_window_lead"]))
             taper_end = round_like_jinja(heat_pump_reading - tun["taper_end_below_reading"])
         else:
             taper_start = round_like_jinja(setpoint + offset + self.heat_pump_trim)
@@ -496,17 +498,17 @@ class HeatStageController:
         elif stage == "assist" and self.revision in LEVEL_REVISIONS:
             # Revision 6.1: level (I) + nudge (P), inside a window around the
             # head's own reading
-            nudge = (tun["trim_proportional_step"] if error >= 1
-                     else -tun["trim_proportional_step"] if error <= -1 else 0)
+            nudge = (tun["heat_pump_proportional_step"] if error >= 1
+                     else -tun["heat_pump_proportional_step"] if error <= -1 else 0)
             self.set_heat_pump(minute, devices, "heat", round_like_jinja(
-                min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["hp_window_lag"]),
-                    heat_pump_reading + tun["hp_window_lead"])))
+                min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["heat_pump_window_lag"]),
+                    heat_pump_reading + tun["heat_pump_window_lead"])))
         elif stage == "assist" and self.revision in TRIM_REVISIONS:
             # Revision 6: setpoint + learned offset + trim (I), + or - a
             # nudge while the room reads short or over (P). The script makes
             # every change wait out the minimum time since the last one.
-            nudge = (tun["trim_proportional_step"] if error >= 1
-                     else -tun["trim_proportional_step"] if error <= -1 else 0)
+            nudge = (tun["heat_pump_proportional_step"] if error >= 1
+                     else -tun["heat_pump_proportional_step"] if error <= -1 else 0)
             self.set_heat_pump(minute, devices, "heat",
                                round_like_jinja(setpoint + offset + self.heat_pump_trim + nudge))
         elif stage == "taper":
@@ -726,7 +728,7 @@ class RoomModel:
 
 
 def simulate(schedule, minutes, mode="full", warmup_minutes=36 * 60, initial=(68, 80),
-             seed=1, tunables=None, revision="6", heat_pump_model=None):
+             seed=1, tunables=None, revision="6.1", heat_pump_model=None):
     """Run the controller against the room model.
 
     schedule(minute) returns dict(outdoor=..., setpoint=..., gains=...) and is

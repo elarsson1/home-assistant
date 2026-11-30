@@ -1,4 +1,4 @@
-"""Heat pump behavior in the heat stage controller, revision against revision.
+"""Heat pump behavior in the heat stage controller, revision 5.2 against 6.1.
 
 The Kumo entity's heating/idle status is derived from its setpoint, not
 reported by the unit, so the head's real run state cannot be observed. This
@@ -21,7 +21,7 @@ import statistics
 from simulator import simulate
 from scenarios import SCENARIOS, HOUR, steady, this_week
 
-REVISIONS = ("5.2", "6")
+REVISIONS = ("5.2", "6.1")
 HEAD_MODELS = {
     "as modeled": {},
     "tighter band": dict(HEAT_PUMP_START_ERROR=0.25, HEAT_PUMP_STOP_ERROR=-0.5),
@@ -117,7 +117,7 @@ def main(tunables=None, revisions=REVISIONS, head_models=HEAD_MODELS):
         for key, schedule, minutes, warmup in cases():
             for revision in revisions:
                 rows, changes = simulate(schedule, minutes, warmup_minutes=warmup, revision=revision,
-                                         tunables=tunables if revision == "6" else None,
+                                         tunables=tunables if revision == "6.1" else None,
                                          heat_pump_model=model)
                 print(line(key, revision, heat_pump_metrics(rows, changes)))
 
