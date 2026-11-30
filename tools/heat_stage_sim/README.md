@@ -12,7 +12,7 @@ Runs the heat stage controller from [`packages/heat_stage_controller.yaml`](../.
 | `heat_pump_eval.py` | Revision 5.2 against 6 for every scenario and a steady sweep, leading with what the controller sends the heat pump (setpoint changes, reversals, turn-ons), under four guesses at the head's own thermostat |
 | `winter_report.py` | The four winter scenarios of revision 6: stage timelines, steady-state numbers and the `rev6_*.png` charts |
 | `ha_runtime_test.py` | Runs the package itself in a real Home Assistant with stand-in entities and checks stage changes, setpoints and the rate limit. Needs a Home Assistant install in its own venv (Python 3.14 for current releases); see the file's docstring |
-| `control_structure.html`, `stage_machine.html` | Sources of the two diagrams in `docs/images/heat_stage_controller/`. Edit one, then take a 2× screenshot at its page size (1000 × 630 and 1000 × 640), for example `google-chrome --headless=new --force-device-scale-factor=2 --window-size=1000,640 --screenshot=stage_machine.png stage_machine.html` |
+| `control_structure.html`, `stage_machine.html` | Sources of the two diagrams in `docs/images/heat_stage_controller/`. Edit one, then take a 2× screenshot at its page size (1000 × 630 and 1120 × 690), for example `google-chrome --headless=new --force-device-scale-factor=2 --window-size=1120,690 --screenshot=stage_machine.png stage_machine.html` |
 
 ## Running it
 

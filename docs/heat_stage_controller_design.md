@@ -2,7 +2,7 @@
 
 Status: active since 2026-11-26 and being tested in live operation for performance and tuning. This document describes revision 6 of the control logic (2026-11-30). Revision 5 (2026-11-27) made the stages an escalation ladder: recovery always hands off to assist, the floor minimum is held a degree above the floor during assist, and the freeze rest is 3 F below setpoint below a 20 F outdoor average. Revision 5.1 adds a `release` stage between `boost` and `radiant_only`, which steps the floor support down to find out whether the tekmar can hold the room on its own. Revision 5.2 lets boost push the floor to 2 F above its reading, where the tekmar calls continuously, when the learned level and the nudge ask for it. Revision 6 stops assist switching the heat pump between a call and satisfied on every flicker of the tekmar reading: the heat pump gets a slow PI loop of its own, its setpoint changes at most once every 10 minutes, and a new `taper` stage steps it down before it is switched off. All four come from simulation (section 12). Thresholds and timings are starting values and are expected to change.
 
-Simulated scenarios that walk through each stage and transition, and the simulator behind them, are in [heat_stage_controller_scenarios.md](heat_stage_controller_scenarios.md).
+Simulated scenarios that walk through each stage and transition, and the simulator behind them, are in [heat_stage_controller_scenarios.md](heat_stage_controller_scenarios.md). A review guide for revision 6 (new logic, before and after, helpers, new code) is in [heat_stage_controller_v6_handoff.md](heat_stage_controller_v6_handoff.md).
 
 ## Summary
 
@@ -154,7 +154,7 @@ It feeds two accumulators, which need different memory:
 | Accumulator | Units | Leaks at setpoint | Reset | Range |
 |---|---|---|---|---|
 | Learned floor level | F, at 1 F per 90 degree-minutes | No | Set to the floor reading on entering boost from radiant only | Room setpoint to floor cap |
-| Staging integrator | Degree-minutes, signed | Yes, 0.25 per minute | On a stage change (to +30 on leaving assist) | -30 to +60 |
+| Staging integrator | Degree-minutes, signed | Yes, 0.25 per minute | On a stage change (to +30 when taper hands back to boost; up to revision 5.2, on leaving assist) | -30 to +60 |
 
 ### The learned floor level
 
@@ -176,11 +176,11 @@ The asymmetry is deliberate. After the fireplace has been on, the floor is well 
 
 ### The staging integrator
 
-Shortfall counted toward arming the heat pump. Time over setpoint works it back down and a little below zero, so a room that has just been over is slower to escalate. The negative side is capped at -30 (`staging_integrator_minimum`): enough to add about 30 minutes of patience after a spell over setpoint, but not so much that a long warm spell or an evening with the fireplace on builds up a debt that delays the heat pump. The positive side is capped at +60 (`assist_start_degree_minutes`), the highest threshold anything reads. In `assist` and `recovery` nothing reads the integrator, and it is set again on leaving, so a larger value would mean nothing.
+Shortfall counted toward arming the heat pump. Time over setpoint works it back down and a little below zero, so a room that has just been over is slower to escalate. The negative side is capped at -30 (`staging_integrator_minimum`): enough to add about 30 minutes of patience after a spell over setpoint, but not so much that a long warm spell or an evening with the fireplace on builds up a debt that delays the heat pump. The positive side is capped at +60 (`assist_start_degree_minutes`), the highest threshold anything reads. In `assist`, `taper` and `recovery` nothing reads the integrator, and it is set again on leaving, so a larger value would mean nothing.
 
 | Situation | Weight of shortfall |
 |---|---|
-| `radiant_only`, `recovery`, `assist` | Full |
+| `radiant_only`, `recovery`, `assist`, `taper` | Full |
 | `boost`, level learning upward: room 1 F short, past the first 45 minutes of boost, floor within 1 F of the level or above it, and not within 1 F of the cap | Half |
 | `boost`, any other time | Full |
 
@@ -200,12 +200,12 @@ Simulated times to arm the heat pump with the room steadily 1 F short:
 | Floor at the cap | About 1 hour |
 | Floor well under the level | About 1 hour |
 | The same, straight after a long spell over setpoint (for example the fireplace), with the integrator at its -30 minimum | About 1.5 hours |
-| Just back in boost from assist (integrator starts at +30) | About 30 minutes |
+| Just back in boost from taper (integrator starts at +30) | About 30 minutes |
 | Boost just started from `radiant_only` | About 1.25 hours (45 minutes at full weight, then half) |
 | Long-running boost, level learning upward | About 2 hours |
 
 - **Why it leaks and does not reset:** the tekmar reports whole degrees, so a room that is really 0.5 F short flickers between "at setpoint" and "1 F short". Resetting at setpoint would mean it never accumulates.
-- **Carry after assist:** on leaving assist it restarts at +30, half way to the +60 that arms the heat pump. If the room sags again soon, the heat pump is re-armed in about 30 minutes, because shortfall counts in full while the level is paused after the stage change. If the room holds, the leak fades that memory in about 2 hours. The carry must stay below `assist_start_degree_minutes`.
+- **Carry after assist:** when taper hands back to boost (up to revision 5.2, on leaving assist) it restarts at +30, half way to the +60 that arms the heat pump. If the room sags again soon, the heat pump is re-armed in about 30 minutes, because shortfall counts in full while the level is paused after the stage change. If the room holds, the leak fades that memory in about 2 hours. The carry must stay below `assist_start_degree_minutes`.
 - Elapsed minutes are capped at 10 per run, so an outage cannot add a large amount.
 
 ## 7. The floor loop (boost, assist and release)
@@ -360,10 +360,10 @@ Set per zone at the top of the automation.
 | `min_minutes_heat_pump_off` | 15 | Minimum heat pump off time before it may start |
 | `boost_start_degree_minutes` | 30 | Shortfall that starts boost |
 | `assist_start_degree_minutes` | 60 | Weighted shortfall, in boost, that arms the heat pump. Also the most the staging integrator will hold. |
-| `assist_carry_degree_minutes` | 30 | Staging integrator value on leaving assist. Keep below `assist_start_degree_minutes`. |
+| `assist_carry_degree_minutes` | 30 | Staging integrator value when taper hands back to boost. Keep below `assist_start_degree_minutes`. |
 | `integral_decay_at_setpoint` | 0.25 | Degree-minutes lost per minute at setpoint |
 | `staging_integrator_minimum` | -30 | Most excess the staging integrator will remember |
-| `assist_hold_minutes` | 20 | Assist ends this long after the room last read short |
+| `assist_hold_minutes` | 20 | Assist may hand to taper this long after the room last read short (and once the trim is at `taper_start_trim`) |
 | `level_settling_minutes` | 45 | The floor level does not learn for this long after boost starts |
 | `integral_minutes_per_degree` | 90 | The floor level moves 1 F per this many degree-minutes of error |
 | `floor_behind_margin` | 1 | The radiant is behind when the floor is this far under the level |
