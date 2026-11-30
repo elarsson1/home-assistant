@@ -496,14 +496,17 @@ class HeatStageController:
             self.set_heat_pump(minute, devices, "heat",
                                round_like_jinja(setpoint - tun["recovery_stop_error"] + offset))
         elif stage == "assist" and self.revision in LEVEL_REVISIONS:
-            # Revision 6.1: level (I) + nudge (P), inside a window around the
-            # head's own reading
-            nudge = (tun["heat_pump_proportional_step"] if error >= 1
-                     else -tun["heat_pump_proportional_step"] if error <= -1 else 0)
-            if tun.get("over_to_bottom") and error <= -1:
-                # experiment: while the room reads over, satisfy the head
+            # Revision 6.1: level (I) + nudge while the room reads short or over
+            # (P), inside a window around the head's own reading.
+            # Experiments, off by default (not in the package):
+            # assist_over_to_bottom sends the head to the bottom of the window
+            # while the room reads over; heat_pump_over_step sets a larger
+            # nudge for the over side.
+            if error <= -1 and tun.get("assist_over_to_bottom", False):
                 command = round_like_jinja(heat_pump_reading - tun["heat_pump_window_lag"])
             else:
+                nudge = (tun["heat_pump_proportional_step"] if error >= 1
+                         else -tun.get("heat_pump_over_step", tun["heat_pump_proportional_step"]) if error <= -1 else 0)
                 command = round_like_jinja(
                     min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["heat_pump_window_lag"]),
                         heat_pump_reading + tun["heat_pump_window_lead"]))
