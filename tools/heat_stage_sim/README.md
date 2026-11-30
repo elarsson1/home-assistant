@@ -11,6 +11,7 @@ Runs the heat stage controller from [`packages/heat_stage_controller.yaml`](../.
 | `make_report.py` | Runs scenarios 1 to 10, writes the doc's charts to `docs/images/heat_stage_controller/` and per-minute CSVs to `output/`, and prints the tables quoted in the doc, including each revision against the one before, from 4.1 to 5.2. It runs revision 5.2, which those charts describe. |
 | `heat_pump_eval.py` | Revision 5.2 against 6 for every scenario and a steady sweep, leading with what the controller sends the heat pump (setpoint changes, reversals, turn-ons), under four guesses at the head's own thermostat |
 | `winter_report.py` | The four winter scenarios of revision 6: stage timelines, steady-state numbers and the `rev6_*.png` charts |
+| `realism_eval.py` | Revisions 5.2, 6 and 6.1 against a more realistic head: hass-kumo's °F/°C tables, a sensor offset that shifts while the head heats, and MHK2 dropouts. Revision 6.1 exists only in the simulator so far |
 | `ha_runtime_test.py` | Runs the package itself in a real Home Assistant with stand-in entities and checks stage changes, setpoints and the rate limit. Needs a Home Assistant install in its own venv (Python 3.14 for current releases); see the file's docstring |
 | `control_structure.html`, `stage_machine.html` | Sources of the two diagrams in `docs/images/heat_stage_controller/`. Edit one, then take a 2× screenshot at its page size (1000 × 630 and 1120 × 690), for example `google-chrome --headless=new --force-device-scale-factor=2 --window-size=1120,690 --screenshot=stage_machine.png stage_machine.html` |
 
@@ -42,7 +43,7 @@ for minute, old, new in stage_changes:
     print(cold_front.clock(minute), old, "->", new)
 ```
 
-`heat_pump_model={"HEAT_PUMP_START_ERROR": 1.0, ...}` changes the room model's guess at the head's own thermostat; the Kumo entity does not report the head's real run state, so treat modeled compressor starts as a guess and setpoint changes as fact.
+`heat_pump_model={"HEAT_PUMP_START_ERROR": 1.0, ...}` changes the room model's guess at the head's own thermostat, and turns on the optional realism (`MITSUBISHI_TABLE`, `HEATING_SENSOR_SHIFT`, `DROPOUTS`, `DROPOUT_BIAS`; all off by default); the Kumo entity does not report the head's real run state, so treat modeled compressor starts as a guess and setpoint changes as fact.
 
 `mode="nudge_only"` drops the stored floor level (the floor minimum is built on the floor reading), and `mode="off"` disables the controller so the tekmar runs alone.
 
