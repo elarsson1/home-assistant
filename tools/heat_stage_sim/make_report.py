@@ -17,7 +17,7 @@ import csv
 import os
 from collections import Counter
 
-from simulator import simulate
+from simulator import simulate as simulate_revision
 from scenarios import SCENARIOS, HOUR, steady
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,7 +30,14 @@ STAGE_COLORS = {"radiant_only": "#c9c8c2", "release": "#9b6bd3", "boost": "#2a78
 STAGE_LABELS = {"radiant_only": "radiant only", "release": "release", "boost": "boost", "assist": "assist",
                 "recovery": "recovery"}
 INK, QUIET, GRID = "#1f1f1f", "#6b6b6b", "#e6e6e6"
+# The scenarios doc and its charts describe revision 5.2. Revision 6 changes
+# only the heat pump in assist; its comparison is heat_pump_eval.py.
 CURRENT_REVISION = "5.2"
+
+
+def simulate(*args, revision=CURRENT_REVISION, **kwargs):
+    return simulate_revision(*args, revision=revision, **kwargs)
+
 MODE_LABELS = {"off": "tekmar alone", "nudge_only": "nudge only", "full": "learned level"}
 
 # tekmar floor-loop duty as observed (design doc, section 7). The room model

@@ -154,6 +154,88 @@ def quiet_45(minute):
     return dict(outdoor=45, setpoint=68, gains=0)
 
 
+def this_week(minute):
+    """Noon Monday start, house empty, setpoint 65 F. Forecast for the week of
+    2026-11-30: days in the low to mid 40s, nights falling to the low 30s on
+    Tuesday and Wednesday. No internal gains."""
+    outdoor = ramp(minute, [(0, 44), (3 * HOUR, 46), (18 * HOUR, 37), (27 * HOUR, 43), (42 * HOUR, 31),
+                            (51 * HOUR, 41), (66 * HOUR, 32), (72 * HOUR, 38)])
+    return dict(outdoor=outdoor, setpoint=65, gains=0)
+
+
+def diurnal(minute, start_hour, days):
+    """Outdoor temperature with the day's low at 06:00 and high at 15:00.
+    days: [(low, high), ...] per calendar day from the start; minutes before
+    the start (warm-up) use the first day, after the end the last."""
+    clock = start_hour * HOUR + minute
+    day = int(clock // (24 * HOUR))
+    hour = (clock / HOUR) % 24
+
+    def low_high(d):
+        return days[max(0, min(d, len(days) - 1))]
+    if 6 <= hour < 15:
+        low, high = low_high(day)[0], low_high(day)[1]
+        return low + (high - low) * (1 - math.cos(math.pi * (hour - 6) / 9)) / 2
+    # falling from today's high (yesterday's, before 06:00) to the next low
+    if hour >= 15:
+        high, low, since = low_high(day)[1], low_high(day + 1)[0], hour - 15
+    else:
+        high, low, since = low_high(day - 1)[1], low_high(day)[0], hour + 9
+    return high - (high - low) * (1 - math.cos(math.pi * since / 15)) / 2
+
+
+COLD_SPELL_DAYS = [(40, 48), (34, 43), (28, 38), (23, 34), (21, 32), (22, 33), (24, 35)]
+
+
+def cold_spell(minute):
+    """Midnight start after a day in the 40s; three days of cooling into a
+    January spell with lows in the low 20s and highs in the low-mid 30s.
+    Setpoint 68 F throughout, no gains. The radiant cannot hold 68 F below
+    about 38 F outdoors, so the heat pump is needed from day 2 on."""
+    return dict(outdoor=diurnal(minute, 0, COLD_SPELL_DAYS), setpoint=68, gains=0)
+
+
+def return_at_17(setpoint_before=60, setpoint_after=68):
+    return lambda minute: setpoint_after if minute >= 17 * HOUR else setpoint_before
+
+
+def cold_return(minute):
+    """Midnight start in the cold spell (lows 21-24 F, highs 32-35 F) after
+    two days away at 60 F; back to 68 F at 17:00."""
+    return dict(outdoor=diurnal(minute, 0, COLD_SPELL_DAYS[3:]), setpoint=return_at_17()(minute), gains=0)
+
+
+MILD_DAYS = [(46, 54), (47, 55), (46, 53), (47, 55)]
+
+
+def mild_return(minute):
+    """Midnight start, days in the low-mid 50s and nights in the mid-upper
+    40s, after two days away at 60 F; back to 68 F at 17:00. The tekmar can
+    hold 68 F on its own most of the time here."""
+    return dict(outdoor=diurnal(minute, 0, MILD_DAYS), setpoint=return_at_17()(minute), gains=0)
+
+
+BOOST_DAYS = [(42, 48), (41, 48), (42, 49), (42, 48)]
+
+
+def boost_return(minute):
+    """Midnight start, 41-49 F, after two days away at 60 F; back to 68 F at
+    17:00. Boost can hold 68 F here without the heat pump."""
+    return dict(outdoor=diurnal(minute, 0, BOOST_DAYS), setpoint=return_at_17()(minute), gains=0)
+
+
+WINTER_SCENARIOS = [
+    Scenario("cold_spell", 11, "", "Cold spell · 6 days from midnight · setpoint 68 °F · 40s cooling to lows 21-24 °F, highs 32-35 °F",
+             0, 6 * 24 * HOUR, cold_spell, [], warmup_minutes=48 * HOUR),
+    Scenario("cold_return", 12, "", "Cold return · 4 days from midnight · away at 60 °F, 68 °F from 17:00 · lows 21-24 °F, highs 32-35 °F",
+             0, 4 * 24 * HOUR, cold_return, [(17 * HOUR, "back to 68")], warmup_minutes=48 * HOUR),
+    Scenario("mild_return", 13, "", "Mild return · 3 days from midnight · away at 60 °F, 68 °F from 17:00 · 46-55 °F",
+             0, 3 * 24 * HOUR, mild_return, [(17 * HOUR, "back to 68")], warmup_minutes=48 * HOUR),
+    Scenario("boost_return", 14, "", "Boost return · 3 days from midnight · away at 60 °F, 68 °F from 17:00 · 41-49 °F",
+             0, 3 * 24 * HOUR, boost_return, [(17 * HOUR, "back to 68")], warmup_minutes=48 * HOUR),
+]
+
+
 SCENARIOS = [
     Scenario("cold_front", 1, "Boost had let go before the front; the ladder climbed again as it arrived and assist carried the night",
              "Scenario 1 · 24 h from 16:00 · setpoint 68 °F · outdoors 47 °F falling to 27 °F",
