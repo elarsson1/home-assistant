@@ -500,9 +500,14 @@ class HeatStageController:
             # head's own reading
             nudge = (tun["heat_pump_proportional_step"] if error >= 1
                      else -tun["heat_pump_proportional_step"] if error <= -1 else 0)
-            self.set_heat_pump(minute, devices, "heat", round_like_jinja(
-                min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["heat_pump_window_lag"]),
-                    heat_pump_reading + tun["heat_pump_window_lead"])))
+            if tun.get("over_to_bottom") and error <= -1:
+                # experiment: while the room reads over, satisfy the head
+                command = round_like_jinja(heat_pump_reading - tun["heat_pump_window_lag"])
+            else:
+                command = round_like_jinja(
+                    min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["heat_pump_window_lag"]),
+                        heat_pump_reading + tun["heat_pump_window_lead"]))
+            self.set_heat_pump(minute, devices, "heat", command)
         elif stage == "assist" and self.revision in TRIM_REVISIONS:
             # Revision 6: setpoint + learned offset + trim (I), + or - a
             # nudge while the room reads short or over (P). The script makes

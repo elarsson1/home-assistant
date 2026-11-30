@@ -26,17 +26,23 @@ FIGURE_DIR = os.path.join(REPO, "docs", "images", "heat_stage_controller")
 CSV_DIR = os.path.join(HERE, "output")
 
 STAGE_COLORS = {"radiant_only": "#c9c8c2", "release": "#9b6bd3", "boost": "#2a78d6", "assist": "#e8743b",
-                "recovery": "#1fa67a"}
+                "taper": "#f2b134", "recovery": "#1fa67a"}
 STAGE_LABELS = {"radiant_only": "radiant only", "release": "release", "boost": "boost", "assist": "assist",
-                "recovery": "recovery"}
+                "taper": "taper", "recovery": "recovery"}
 INK, QUIET, GRID = "#1f1f1f", "#6b6b6b", "#e6e6e6"
-# The scenarios doc and its charts describe revision 5.2. Revision 6 changes
-# only the heat pump in assist; its comparison is heat_pump_eval.py.
-CURRENT_REVISION = "5.2"
+# The scenarios doc and its charts describe the current revision, run with
+# the realistic heat pump head (hass-kumo's F/C tables, and an MHK2 that reads
+# up to 1 F relatively colder while the head heats). The revision-against-
+# revision tables name their revisions and keep the plain head, as when they
+# were written.
+CURRENT_REVISION = "6.1"
+REALISTIC_HEAD = dict(MITSUBISHI_TABLE=True, HEATING_SENSOR_SHIFT=-1.0)
 
 
-def simulate(*args, revision=CURRENT_REVISION, **kwargs):
-    return simulate_revision(*args, revision=revision, **kwargs)
+def simulate(*args, revision=CURRENT_REVISION, heat_pump_model=None, **kwargs):
+    if revision == CURRENT_REVISION and heat_pump_model is None:
+        heat_pump_model = REALISTIC_HEAD
+    return simulate_revision(*args, revision=revision, heat_pump_model=heat_pump_model, **kwargs)
 
 MODE_LABELS = {"off": "tekmar alone", "nudge_only": "nudge only", "full": "learned level"}
 
@@ -213,6 +219,14 @@ def plot_scenario(plt, path, scenario, rows):
                               alpha=0.6, lw=0)
     heat_pump_ax.set_ylim(0, 105)
     heat_pump_ax.set_ylabel("Heat pump\n% output")
+    if "heat_pump_reading" in rows[0]:
+        lead_ax = heat_pump_ax.twinx()
+        lead_ax.step(hours, [(r["heat_pump_setpoint"] - r["heat_pump_reading"]) if r["heat_pump_mode"] == "heat"
+                             else float("nan") for r in rows], where="post", color=INK, lw=0.9)
+        lead_ax.axhline(0, color=QUIET, lw=0.6, ls=":")
+        lead_ax.set_ylim(-5, 5)
+        lead_ax.tick_params(labelsize=7)
+        lead_ax.set_ylabel("setpoint −\nits reading °F", fontsize=7)
 
     outdoor_ax.plot(hours, [r["outdoor"] for r in rows], color=INK, lw=1.2)
     gains_ax = outdoor_ax.twinx()
@@ -228,7 +242,7 @@ def plot_scenario(plt, path, scenario, rows):
         style(ax)
 
     handles = [plt.Rectangle((0, 0), 1, 1, color=STAGE_COLORS[s], alpha=0.5) for s in STAGE_COLORS]
-    fig.legend(handles, [STAGE_LABELS[s] for s in STAGE_COLORS], loc="upper right", ncol=5, fontsize=8,
+    fig.legend(handles, [STAGE_LABELS[s] for s in STAGE_COLORS], loc="upper right", ncol=6, fontsize=8,
                frameon=False, bbox_to_anchor=(0.99, 0.955))
     fig.suptitle(scenario.title, x=0.01, ha="left", fontweight="bold")
     fig.text(0.01, 0.948, scenario.description + " · grey bars under the outdoor line: internal gains",
