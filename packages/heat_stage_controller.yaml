@@ -150,7 +150,7 @@ script:
         description: Zone id used in the helper names, e.g. living_room
         required: true
       stage:
-        description: radiant_only, release, boost, assist or recovery
+        description: radiant_only, release, boost, assist, taper or recovery
         required: true
       integral:
         description: Integrator value to start the new stage with (default 0)
@@ -215,9 +215,12 @@ script:
             {{ ((now() - (dt | as_local)).total_seconds() / 60) if dt is not none else 9999 }}
           # A stamp in the future (a new helper starts at midnight of the
           # day it is created, or the clock moved) never blocks a change.
+          # Half a minute of slack: the stamp is written a few seconds after
+          # the run that made the change, so without it the run on the tick
+          # 10 minutes later would see 9.9 minutes and wait for the next tick.
           change_allowed: >-
             {% set m = minutes_since_change | float(9999) %}
-            {{ turning_on or m < 0 or m >= min_minutes_between_changes | default(0) | float(0) }}
+            {{ turning_on or m < 0 or m >= (min_minutes_between_changes | default(0) | float(0)) - 0.5 }}
 
       - if:
           - "{{ states(heat_pump) != mode }}"
@@ -366,6 +369,13 @@ automation:
     variables:
       unavailable_states: ["unknown", "unavailable", "none", "None", ""]
 
+      # Added to the elapsed times below (minutes in stage, since the last
+      # short reading, heat pump off). The stamps are written a few seconds
+      # into the run that set them, so a 15-minute wait would otherwise see
+      # 14.9 minutes on the tick 15 minutes later and wait for the next one.
+      # With it, the timings match the simulator's.
+      elapsed_slack_minutes: 0.5
+
       # Minutes since this automation last ran. Used to accumulate
       # degree-minutes. Capped at 10 so an outage cannot add a large amount.
       minutes_since_last_run: >-
@@ -415,8 +425,8 @@ automation:
           heat_pump_over_step: 2            # ...and step down while it reads over (asymmetric: stops overshoot)
           heat_pump_window_lead: 2          # in assist the heat pump setpoint is at most this far above its own reading
           heat_pump_window_lag: 2           # ...and at most this far below it
-          recovery_min_lead: 2              # recovery asks for at least the head's reading + this
-          taper_start_backoff: -1.5         # assist tapers once the level is this far from setpoint + offset
+          recovery_min_lead: 2              # recovery asks for at least the head's reading + this while the room reads short
+          taper_start_backoff: -1.5         # assist tapers once the level is this far from setpoint + offset (or at the window bottom while the room reads over)
           taper_step_minutes: 15            # taper lowers the heat pump setpoint 1 F per this many minutes
           taper_end_below_reading: 2        # ...down to the head's reading - this, held for one more step
 
@@ -570,20 +580,20 @@ automation:
 
                     minutes_in_stage: >-
                       {% set since = states(stage_since_entity) %}
-                      {{ ((now() - (since | as_datetime | as_local)).total_seconds() / 60)
+                      {{ ((now() - (since | as_datetime | as_local)).total_seconds() / 60 + elapsed_slack_minutes)
                          if since not in unavailable_states else 9999 }}
 
                     # Minutes since the room last read 1 F or more below setpoint
                     minutes_since_last_short: >-
                       {% set last_short = states(last_short_entity) %}
-                      {{ ((now() - (last_short | as_datetime | as_local)).total_seconds() / 60)
+                      {{ ((now() - (last_short | as_datetime | as_local)).total_seconds() / 60 + elapsed_slack_minutes)
                          if last_short not in unavailable_states else 9999 }}
 
                     # The heat pump may be started if it is already in heat mode
                     # (resting), or has been off long enough.
                     heat_pump_can_start: >-
                       {{ heat_pump_mode == 'heat'
-                         or (now() - states[zone.heat_pump].last_changed).total_seconds() / 60
+                         or (now() - states[zone.heat_pump].last_changed).total_seconds() / 60 + elapsed_slack_minutes
                             >= zone.min_minutes_heat_pump_off }}
 
                     # The heat pump reads from a wireless MHK2 thermostat. If
@@ -926,9 +936,17 @@ automation:
                     # Backed off: the level is well under where the head would
                     # hold the room at setpoint, setpoint + offset. The offset
                     # only decides when to taper; it never sets a command.
+                    # Or the room reads over with the level at the bottom of
+                    # the window, where the anti-windup stops it: the head is
+                    # asked for 2 F under its own reading and has nothing to
+                    # do. Without this, after a lowered setpoint (or with the
+                    # head reading 0.5 F or more above setpoint + offset)
+                    # the level cannot reach the offset gate and assist stays
+                    # armed through the whole coast down.
                     heat_pump_backed_off: >-
                       {{ heat_pump_reading_trusted
-                         and heat_pump_level - (setpoint + heat_pump_offset) <= zone.taper_start_backoff }}
+                         and (heat_pump_level - (setpoint + heat_pump_offset) <= zone.taper_start_backoff
+                              or (error <= -1 and heat_pump_level <= heat_pump_ref - zone.heat_pump_window_lag)) }}
                     # Where assist starts the level: the head's reading plus the
                     # gap the tekmar sees, the head setpoint that would close
                     # it, less a bias ("reads short" usually means about half a
@@ -936,7 +954,11 @@ automation:
                     assist_level_start: >-
                       {{ [[heat_pump_ref + error + zone.assist_start_bias, 40] | max, 90] | min }}
                 - variables:
-                    taper_minutes_needed: "{{ zone.taper_step_minutes * ([taper_start - taper_end, 0] | max) }}"
+                    # At least one step: when the level is already at the bottom
+                    # of the window, taper still holds the last setpoint for one
+                    # step and checks that the room holds before the heat pump
+                    # goes off.
+                    taper_minutes_needed: "{{ zone.taper_step_minutes * ([taper_start - taper_end, 1] | max) }}"
 
                 # -------------------------------------------------------------
                 # 7. Stage transitions (first matching rule wins).
@@ -1173,7 +1195,7 @@ automation:
                     stage: "{{ states(stage_entity) }}"
                     minutes_in_stage: >-
                       {% set since = states(stage_since_entity) %}
-                      {{ ((now() - (since | as_datetime | as_local)).total_seconds() / 60)
+                      {{ ((now() - (since | as_datetime | as_local)).total_seconds() / 60 + elapsed_slack_minutes)
                          if since not in unavailable_states else 9999 }}
                     heat_pump_offset: "{{ states(offset_entity) | float(0) }}"
                     integral: "{{ states(integral_entity) | float(0) }}"
@@ -1275,9 +1297,15 @@ automation:
                 - choose:
 
                     # RECOVERY: the head's reading plus the gap the tekmar
-                    # sees, at least recovery_min_lead, so it runs hard; if
-                    # Home Assistant went down it would stop about at setpoint
-                    # on its own sensor. Assist takes over within 1 F (step 7).
+                    # sees, at least recovery_min_lead while the room reads
+                    # short, so it runs hard. Once the room reads at or over
+                    # setpoint (recovery lasts at least min_minutes_recovery),
+                    # just the gap, so the head is satisfied on its own sensor.
+                    # If Home Assistant went down mid-recovery the head would
+                    # heat to the last setpoint sent: about setpoint on its own
+                    # sensor while the gap was 2 F or more, up to 1 F past it
+                    # once the gap was smaller. Assist takes over within 1 F
+                    # (step 7).
                     - conditions:
                         - "{{ stage == 'recovery' }}"
                       sequence:
@@ -1285,7 +1313,9 @@ automation:
                           data:
                             heat_pump: "{{ zone.heat_pump }}"
                             mode: heat
-                            setpoint: "{{ (heat_pump_ref + ([error, zone.recovery_min_lead] | max)) | round(0) | int }}"
+                            setpoint: >-
+                              {{ (heat_pump_ref + (([error, zone.recovery_min_lead] | max) if error >= 1 else error))
+                                 | round(0) | int }}
                             zone_id: "{{ zone.id }}"
                             min_minutes_between_changes: "{{ zone.heat_pump_min_minutes_between_changes }}"
 

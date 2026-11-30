@@ -64,7 +64,9 @@ DEFAULT_TUNABLES = dict(
     heat_pump_window_lead=2,            # heat pump command at most this far above the head's reading
     heat_pump_window_lag=2,             # ...and at most this far below it
     taper_end_below_reading=2,   # taper steps down to the head's reading minus this
-    recovery_min_lead=2,         # recovery asks for at least the head's reading plus this
+    recovery_min_lead=2,         # recovery asks for at least the head's reading plus this (while short)
+    taper_at_window_bottom="over",  # review 1.2: also taper once the level sits at the bottom of the window:
+                                    # "over" while the room reads over, "always", or "off"
 )
 
 # Tunables that differed in earlier revisions
@@ -328,13 +330,26 @@ class HeatStageController:
             # the room at setpoint, setpoint + offset. The offset keeps
             # learning in every stage in 6.1 and only decides when to taper;
             # it never sets a command.
-            heat_pump_backed_off = (heat_pump_reading_trusted
-                                    and self.heat_pump_level - (setpoint + offset) <= tun["taper_start_backoff"])
+            # Or (review 1.2) the level has come down to the bottom of the
+            # window, where the anti-windup stops it: the head is asked for
+            # 2 F under its own reading and the room still holds. Without
+            # this, a head reading 0.5 F or more above setpoint + offset (or
+            # a room reading over, or a lowered setpoint) keeps the level
+            # above the offset gate and assist armed.
+            level_at_bottom = self.heat_pump_level <= heat_pump_reading - tun["heat_pump_window_lag"]
+            heat_pump_backed_off = heat_pump_reading_trusted and (
+                self.heat_pump_level - (setpoint + offset) <= tun["taper_start_backoff"]
+                or (level_at_bottom and (tun["taper_at_window_bottom"] == "always"
+                                         or (tun["taper_at_window_bottom"] == "over" and error <= -1))))
         else:
             taper_start = round_like_jinja(setpoint + offset + self.heat_pump_trim)
             taper_end = round_like_jinja(setpoint + offset + tun["taper_end_trim"])
             heat_pump_backed_off = self.heat_pump_trim <= tun["taper_start_backoff"]
-        taper_minutes_needed = tun["taper_step_minutes"] * max(taper_start - taper_end, 0)
+        # At least one step (review 1.1): when the level is already at the
+        # bottom of the window, taper still holds the last setpoint for one
+        # step and checks that the room holds before the heat pump goes off.
+        taper_min_steps = 1 if self.revision in LEVEL_REVISIONS else 0
+        taper_minutes_needed = tun["taper_step_minutes"] * max(taper_start - taper_end, taper_min_steps)
         # Revision 6.1: where assist starts the level: the head's reading plus
         # the gap the tekmar sees, i.e. the head setpoint that would close it
         assist_level_start = heat_pump_reading + error + tun["assist_start_bias"]
@@ -490,9 +505,11 @@ class HeatStageController:
         # 8b. Heat pump
         if stage == "recovery" and self.revision in LEVEL_REVISIONS:
             # Revision 6.1: in the head's own frame: its reading plus the gap
-            # the tekmar sees, at least reading + recovery_min_lead
-            self.set_heat_pump(minute, devices, "heat", round_like_jinja(
-                heat_pump_reading + max(error, tun["recovery_min_lead"])))
+            # the tekmar sees, at least reading + recovery_min_lead while the
+            # room reads short; once it reads at or over setpoint, just the
+            # gap, so the head is satisfied on its own sensor (review 1.4)
+            lead = max(error, tun["recovery_min_lead"]) if error >= 1 else error
+            self.set_heat_pump(minute, devices, "heat", round_like_jinja(heat_pump_reading + lead))
         elif stage == "recovery":
             self.set_heat_pump(minute, devices, "heat",
                                round_like_jinja(setpoint - tun["recovery_stop_error"] + offset))

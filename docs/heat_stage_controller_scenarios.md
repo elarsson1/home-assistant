@@ -16,7 +16,7 @@ Revision 5.1 changed how boost ends. Boost used to end only when the floor minim
 
 Revision 5.2 lets boost push harder. The top of the floor-minimum window moved from floor + 1 to floor + 2, where the tekmar's floor loop calls continuously, while the nudge stays at 1 °F, so boost only gets there when the learned level plus the nudge asks for it: the room reads short with the level at least half a degree above the floor. Assist stays at floor + 1. At 42 to 45 °F outdoors this cuts the time the room reads short by half or more and removes nearly all heat pump starts; at 40 °F the gain is smaller, and colder, the floor is at its cap and nothing changes.
 
-Revision 6.1 changes how the controller runs the heat pump. Up to 5.2 assist set the heat pump to its own reading + 1 °F while the tekmar read short and − 1 °F otherwise, flipping it on every flicker of the whole-degree reading; in the simulator the compressor started several times an hour in cold weather. Assist now gives the heat pump a slow PI loop of its own, in its own sensor's frame: a learned level, half a degree higher while the room reads short and 2 °F lower while it reads over, kept within 2 °F of the head's reading and changed at most once every 10 minutes. It hands over to a new taper stage, which steps the heat pump down before boost takes over, only once the level has backed the heat pump off on its own. Recovery also works from the head's reading, and the freeze rest no longer uses the learned offset. In real cold assist now holds around the clock with the heat pump modulating. The scenarios below show revision 6.1; its winter scenarios have their own section.
+Revision 6.1 changes how the controller runs the heat pump. Up to 5.2 assist set the heat pump to its own reading + 1 °F while the tekmar read short and − 1 °F otherwise, flipping it on every flicker of the whole-degree reading; in the simulator the compressor started several times an hour in cold weather. Assist now gives the heat pump a slow PI loop of its own, in its own sensor's frame: a learned level, half a degree higher while the room reads short and 2 °F lower while it reads over, kept within 2 °F of the head's reading and changed at most once every 10 minutes. It hands over to a new taper stage, which steps the heat pump down before boost takes over, only once the level has backed the heat pump off on its own (or, with the room reading over, has reached the bottom of its window). Recovery also works from the head's reading, and the freeze rest no longer uses the learned offset. In real cold assist now holds around the clock with the heat pump modulating. The scenarios below show revision 6.1; its winter scenarios have their own section.
 
 Two things to know:
 
@@ -204,7 +204,7 @@ The scenarios:
 
 ## Revision 6.1: the heat pump in assist
 
-Revision 6.1 gives the heat pump in assist a slow PI loop of its own, in the head's own frame: a learned level, the head setpoint that holds the room, plus 0.5 °F while the room reads short and minus 2 °F while it reads over, kept within 2 °F of the head's reading and changed at most once every 10 minutes. Up to 5.2 assist flipped the heat pump between its own reading + 1 and − 1 on every flicker of the tekmar reading. When the room has held for 20 minutes and the level has come down 1.5 °F under setpoint + offset, a new `taper` stage steps the heat pump down to 2 °F under its reading and hands back to boost. The design doc, section 8, has the rules, and why they work in the head's frame rather than on the learned offset (hass-kumo's uneven °F/°C tables, and a sensor offset that shifts while the head heats).
+Revision 6.1 gives the heat pump in assist a slow PI loop of its own, in the head's own frame: a learned level, the head setpoint that holds the room, plus 0.5 °F while the room reads short and minus 2 °F while it reads over, kept within 2 °F of the head's reading and changed at most once every 10 minutes. Up to 5.2 assist flipped the heat pump between its own reading + 1 and − 1 on every flicker of the tekmar reading. When the room has held for 20 minutes and the level has come down 1.5 °F under setpoint + offset (or the room reads over with the level at the bottom of its window, as after a setback), a new `taper` stage steps the heat pump down to 2 °F under its reading and hands back to boost. The design doc, section 8, has the rules, and why they work in the head's frame rather than on the learned offset (hass-kumo's uneven °F/°C tables, and a sensor offset that shifts while the head heats).
 
 **The comfort band.** The headline measure is how far the room's true temperature strays from setpoint, over controlled time: every simulated hour except the fireplace and dinner-party scenarios (extra heat takes the room over whatever the controller does) and the climb or coast after each setpoint change, until the room first gets within 1 °F of the new setpoint. That is 792 of 838 hours. The target is within 1 °F either way, a 2 °F band; crossing setpoint more often is fine if the band is narrower.
 
@@ -213,7 +213,7 @@ Revision 6.1 gives the heat pump in assist a slow PI loop of its own, in the hea
 | **Within ±1 °F** (the target) | 86.5% | **97.1%** |
 | Within ±1.5 °F | 97.5% | 99.3% |
 | Within ±2 °F | 99.8% | 99.8% |
-| More than 1 °F below / above | 11.5% / 2.0% | 1.0% / 1.9% |
+| More than 1 °F below / above | 11.5% / 2.0% | 0.9% / 1.9% |
 | More than 1.5 °F below / above | 1.9% / 0.7% | 0.0% / 0.7% |
 | More than 2 °F off | 0.2% | 0.2% |
 
@@ -221,7 +221,7 @@ Revision 6.1 removes almost all of 5.2's time under the band and does not add ti
 
 These runs use the realistic head: readings and setpoints through hass-kumo's tables, and an MHK2 that reads up to 1 °F relatively colder while the head heats, as on the first live day. The head's real run state cannot be observed (the Kumo entity's heating/idle status is derived from the setpoint), so the modeled compressor starts depend on a guess at the head's own thermostat; setpoint changes and turn-ons are what the controller itself sends. In each chart revision 5.2 is on the left and revision 6.1 on the right: room and outdoor temperature at the top, floor and floor minimum in the middle (the dotted line is the 85 °F cap), heat pump output and its setpoint relative to the room setpoint at the bottom. The background shows the stage.
 
-**Cold spell.** Six days at 68 °F, from a day in the 40s down to lows of 21 to 24 °F and highs of 32 to 35 °F. Both revisions climb the ladder over the first two days. Once the floor reaches its cap, revision 6.1 stays in assist almost around the clock (96% of the last two days) and the heat pump modulates around 29% of its output, its setpoint changing about twice an hour, with two turn-ons in the last two days; revision 5.2 keeps switching between assist, boost and recovery, 28 turn-ons in the same two days. Revision 6.1's room makes a slow sawtooth of about ±0.75 °F, the limit of a loop on a whole-degree reading, and reads short 21% of the last two days against 54%.
+**Cold spell.** Six days at 68 °F, from a day in the 40s down to lows of 21 to 24 °F and highs of 32 to 35 °F. Both revisions climb the ladder over the first two days. Once the floor reaches its cap, revision 6.1 stays in assist around the clock from day 3 (99% of the last two days, the rest brief tapers handed straight back) and the heat pump modulates around 29% of its output, its setpoint changing about twice an hour, with no turn-ons in the last two days; revision 5.2 keeps switching between assist, boost and recovery, 28 turn-ons in the same two days. Revision 6.1's room makes a slow sawtooth of about ±0.75 °F, the limit of a loop on a whole-degree reading, and reads short 20% of the last two days against 54%.
 
 ![Cold spell: revision 5.2 against revision 6.1](images/heat_stage_controller/rev61_cold_spell.png)
 
@@ -237,7 +237,7 @@ These runs use the realistic head: readings and setpoints through hass-kumo's ta
 
 ![Boost return: revision 5.2 against revision 6.1](images/heat_stage_controller/rev61_boost_return.png)
 
-**Sensor dropouts.** With the head on its internal sensor reading 5 °F warm for four hours during assist, revision 5.2 let the room fall to 62.8 °F (259 minutes 2 °F short), because the head thought the room was warm; revision 6.1 works from whatever the head reads, so the head kept heating, the room stayed at 67 °F or above and never went 2 °F short.
+**Sensor dropouts.** With the head on its internal sensor reading 5 °F warm for four hours during assist, revision 5.2 let the room fall to 62.8 °F (259 minutes 2 °F short), because the head thought the room was warm; revision 6.1 works from whatever the head reads, so the head kept heating, the room stayed above 66.5 °F and never went 2 °F short.
 
 Regenerate these with `python3 tools/heat_stage_sim/winter_report.py` (`--ideal` for the plain head model), which also prints the stage timelines; `realism_eval.py` prints the totals and dropout cases, `heat_pump_eval.py` the per-scenario comparison under four guesses at the head's own thermostat.
 
@@ -253,58 +253,59 @@ Conditions: 16:00 to 16:00, setpoint 68 °F. Outdoors 47 °F until 22:00, fallin
 2. **00:10, radiant only → boost.** The room reads 67 and the integrator reaches +30; the level starts at the floor reading, 79 °F.
 3. **00:28, boost → recovery.** As the front arrives the room drops to 66 before boost can lift the floor, and recovery asks the heat pump for its own reading + the gap.
 4. **00:45, recovery → assist.** The room reads 68. The heat pump level starts at the head's reading + the gap − 0.5.
-5. **00:45 to 16:00, assist.** The floor climbs from 79 to 83.5 °F under floor + 1 while the heat pump modulates, averaging 30% of its output and running 38% of the time. The room's true temperature stays between 67.0 and 68.7 °F, and the heat pump's setpoint changes 1.6 times an hour.
+5. **00:45 to 15:45, assist.** The floor climbs from 79 to 83.5 °F under floor + 1 while the heat pump modulates, averaging 30% of its output and running 36% of the time. The room's true temperature stays between 67.1 and 68.7 °F, and the heat pump's setpoint changes 1.7 times an hour.
+6. **15:45, assist → taper.** As the afternoon warms to 35 °F the level has backed off 1.5 °F under setpoint + offset, and taper starts stepping the heat pump down.
 
-Over the 24 hours, with the realistic head, the room read setpoint 83% of the time (revision 5.2: 59%) and was never 2 °F short (5.2: 5%). The heat pump was switched on once (5.2: 10 times, as assist and boost took turns through the night) and ran 4.7 full-load hours (5.2: 3.9).
+Over the 24 hours, with the realistic head, the room read setpoint 83% of the time (revision 5.2: 59%) and was never 2 °F short (5.2: 5%). The heat pump was switched on once (5.2: 10 times, as assist and boost took turns through the night) and ran 4.6 full-load hours (5.2: 3.9).
 
 ## Scenario 2: a fireplace evening
 
-Assist idled through the fireplace; boost released at 20:58, and the late sag went recovery to assist.
+Assist tapered out before the fireplace; release handed to the tekmar at 19:12 and the late sag went recovery to assist.
 
 ![Scenario 2: fireplace evening](images/heat_stage_controller/scenario_2_fireplace.png)
 
 Conditions: 14:00 to 04:00, setpoint 68 °F, outdoors 44 °F easing to 39 °F. Two people home 18:00 to 23:00. Fireplace on 19:00 to 20:45, adding several times what two people do.
 
-1. **14:00 to 14:40, assist → taper → boost.** Assist from the warm-up hands over: the level has backed off, taper takes one step and boost carries on with the floor level at 82 °F.
-2. **15:35 to 15:45, release tried.** Three quiet hours end in release, which fails within ten minutes when the room reads 67.
-3. **17:05, boost → assist.** The integrator reaches +60 with the room short.
-4. **19:00 to 20:45, fireplace, in assist.** The room reads 69 and then 71 to 72. While it reads over, the heat pump setpoint is stepped 2 °F down from the level, so the head is satisfied at once, and the floor minimum drops to the bottom of its window as in boost. The heat pump averages 11% of its output over the whole assist period.
-5. **20:50 to 20:58, taper → boost → radiant only.** The level has come down 1.5 °F under setpoint + offset, taper hands to boost, and boost, three hours without a short reading and the room reading over, goes straight to radiant only.
+1. **14:00 to 15:35, boost.** Boost from the warm-up, the floor level at 82.4 °F.
+2. **15:35, boost → assist.** The integrator reaches +60 with the room reading 67.
+3. **15:35 to 18:10, assist.** The heat pump averages 14% of its output; when the room reads over, its setpoint is stepped 2 °F down from the level, so the head is satisfied at once.
+4. **18:10 to 18:25, assist → taper → boost.** With two people home the level backs off, taper takes its step and boost carries on with the floor level at 82.7 °F.
+5. **18:35, boost → release; 19:12, release → radiant only.** Three hours without a short reading start release; the fireplace takes the room over, and release hands to radiant only. The floor coasts through the fireplace.
 6. **00:17, radiant only → recovery; 00:35, recovery → assist.** The floor has cooled to 79 °F and the room drops to 66; recovery closes the gap and assist starts with the floor level at the floor reading.
 
-The room read setpoint 80% of the time (revision 5.2: 73%) and was never 2 °F short (5.2: 4%), with 2 heat pump turn-ons (5.2: 3) and 1.1 full-load hours (5.2: 0.6). It read over 33% of the time (5.2: 29%), almost all of it the fireplace.
+The room read setpoint 80% of the time (revision 5.2: 73%) and was never 2 °F short (5.2: 4%), with 2 heat pump turn-ons (5.2: 3) and 1.0 full-load hours (5.2: 0.6). It read over 30% of the time (5.2: 29%), almost all of it the fireplace.
 
 ## Scenario 3: overnight setback and an evening setpoint raise
 
-After the setback, recovery handed to assist, which held the room while the floor climbed back; the evening raise went recovery → assist.
+The setback tapered assist out at 22:50; the morning return and the evening raise went recovery to assist.
 
 ![Scenario 3: setback and setpoint raise](images/heat_stage_controller/scenario_3_setback.png)
 
 Conditions: 21:00 to 21:00. Setpoint 68 °F, 62 °F from 22:30 to 06:30, raised to 70 °F at 18:00. Outdoors 38 °F, 33 °F at dawn, 41 °F in the afternoon. One person up 06:30 to 08:00, two home from 17:00.
 
-1. **21:00 to 04:05, assist.** Assist from the warm-up carries on through the setback, the heat pump idling while the room coasts down to 62.
-2. **04:05 to 05:42, taper → boost → release → boost.** At 62 °F the level has backed off; taper hands to boost, which has been three hours without a short reading and tries release at once. The room reads 61 at 05:42 and boost resumes.
-3. **06:30, setpoint 62 → 68, boost → recovery.** The room reads 61. Recovery asks the heat pump for its reading + the gap, and the room is within 1 °F at 07:20.
-4. **07:20 to 16:25, assist.** The floor climbs from 78 to 81 °F at floor + 1. One taper at 14:30 hands back to assist six minutes later; the second, at 16:10, hands to boost.
-5. **17:10, boost → assist; 18:00, setpoint 68 → 70, assist → recovery.** Recovery runs from 18:01 to 18:20, assist to 18:55, then taper and boost.
-6. **20:29, boost → recovery → assist.** 70 °F at 38 °F needs more floor than its cap allows, so the room slips 2 °F short once more and assist takes over at 20:45.
+1. **21:00 to 22:50, assist.** Assist from the warm-up. At 22:30 the setpoint drops to 62 and the room reads 6 °F over; the heat pump's level is at the bottom of its window (its reading − 2), so the room reading over is enough to taper.
+2. **22:50 to 00:55, taper → boost → radiant only.** Taper takes its step and hands to boost at 23:05; with three hours since the last short reading and the room reading over, boost has nothing to test and hands to radiant only at 00:55. The room coasts down to 62.
+3. **06:10, radiant only → boost; 06:30, setpoint 62 → 68, boost → recovery.** The room reads 61. Recovery asks the heat pump for its reading + the gap, and the room is within 1 °F at 07:22.
+4. **07:22 to 18:00, assist.** The floor climbs from 78 to 81 °F at floor + 1. The room slips 2 °F short once more at 08:45 while the floor is still low (recovery to 09:00), and one taper at 16:40 hands back to assist at 16:55.
+5. **18:00, setpoint 68 → 70, assist → recovery.** Recovery runs to 18:15 and the room overshoots to 71; assist tapers at 18:30 (the level backed off) and hands to boost at 18:45.
+6. **20:17, boost → recovery → assist.** 70 °F at 38 °F needs more floor than its cap allows, so the room slips 2 °F short once more and assist takes over at 20:35, tapering again at 20:55 when the room reads over with the level at the bottom of its window.
 
-The room read setpoint 76% of the time (revision 5.2: 61%) and was 2 °F short 4% of the time, mostly during the setpoint steps (5.2: 8%). The heat pump was switched on 3 times (5.2: 9) and ran 3.6 full-load hours (5.2: 3.2).
+The room read setpoint 75% of the time (revision 5.2: 61%) and was 2 °F short 4% of the time, mostly during the setpoint steps (5.2: 8%). The heat pump was switched on twice (5.2: 9 times) and ran 3.9 full-load hours (5.2: 3.2).
 
 ## Scenario 4: a mild sunny day and a dinner party
 
-Assist tapered out at 10:07; sun and party were left to the floor's heat.
+Assist tapered out at 09:25; sun and party were left to the floor's heat.
 
 ![Scenario 4: mild sunny day and dinner party](images/heat_stage_controller/scenario_4_mild_party.png)
 
 Conditions: 06:00 to midnight, setpoint 68 °F. Outdoors 38 °F at dawn, 55 °F by 14:00, 44 °F at midnight. Sun through the windows 11:00 to 16:00. Dinner party 18:00 to 22:00 with eight people and cooking.
 
-1. **06:00 to 07:20, assist → taper → assist → taper → boost.** After a cold night assist is armed; the first taper, at 06:45, hands back ten minutes later when the room reads 67, the second hands to boost.
-2. **07:55 to 10:10, assist.** The room sags once more as the morning starts; the heat pump runs little (7% of its output on average) and assist tapers at 10:07 as the day warms.
-3. **11:00, boost → radiant only.** Three hours without a short reading with the room reading over: nothing to test.
-4. **11:00 to midnight, radiant only.** Sun, then the party, take the room to 69 to 71 °F; the floor coasts. The heat pump is not needed.
+1. **06:00 to 09:25, assist, with two tapers handed back.** After a cold night assist is armed from the warm-up; tapers at 06:45 and 07:15 hand back to assist within ten minutes when the room reads 67. The heat pump runs little (5% of its output on average).
+2. **09:25 to 09:40, taper → boost.** As the day warms the level backs off and taper hands to boost.
+3. **10:45, boost → radiant only.** Three hours without a short reading with the room reading over: nothing to test.
+4. **10:45 to midnight, radiant only.** Sun, then the party, take the room to 69 to 71 °F; the floor coasts. The heat pump is not needed.
 
-The room read over 77% of the time, the sun and the party, as in revision 5.2, and setpoint or over 94% (5.2: 95%). The heat pump was switched on once (5.2: once).
+The room read over 70% of the time, the sun and the party (5.2: 77%), and setpoint or over 96% (5.2: 95%). The heat pump, already on from the night, was not switched on again (5.2: once).
 
 ## Scenario 5: deep cold with the floor at its cap
 
@@ -331,9 +332,9 @@ Conditions: 10:00 to midnight. Away setback at 60 °F for two days, setpoint bac
 1. **15:00, radiant only → recovery.** The room reads 62 with the floor at 66 °F. The heat pump runs at full output for 45 minutes.
 2. **15:45, recovery → assist.** The room reads 67; the floor level is seeded at the floor reading, 68 °F, and the floor minimum goes to floor + 1.
 3. **15:45 to 19:30, assist.** The floor climbs about a degree an hour; the heat pump averages a fifth of its output, and the cooking helps.
-4. **19:30, assist → taper → boost; 21:40, boost → assist; 23:15, assist → taper → boost.** Boost and assist take turns while the floor climbs to 74 °F by midnight. Each taper hands to boost with the floor level raised to the floor reading.
+4. **19:30, assist → taper → boost; 21:25, boost → assist; 23:00, assist → taper → boost.** Boost and assist take turns while the floor climbs to 74 °F by midnight. Each taper hands to boost after its 15-minute step, with the floor level raised to the floor reading.
 
-The floor needs about 79 °F to hold 68 on its own at these temperatures, so radiant only is not reached by midnight. The room read setpoint 74% of the time (revision 5.2: 63%), 2 °F short 5% of it, all in the first hour after the raise, as in 5.2. The heat pump was switched on twice (5.2: 4 times).
+The floor needs about 79 °F to hold 68 on its own at these temperatures, so radiant only is not reached by midnight. The room read setpoint 76% of the time (revision 5.2: 63%), 2 °F short 5% of it, all in the first hour after the raise, as in 5.2. The heat pump was switched on twice (5.2: 4 times).
 
 ## Scenario 7: a setback during a cold snap
 
@@ -349,36 +350,37 @@ Conditions: 18:00 to 18:00, after two days near 17 °F, so the 24-hour average i
 
 The room read setpoint 77% of the time (revision 5.2: 46%) and was 2 °F short 5% of it (5.2: 11%), mostly in the morning return. The heat pump never left heat mode in either revision; its setpoint changed 2.7 times an hour (5.2: 9.0) and the modeled compressor started 0.33 times an hour (5.2: 3.5). It ran 12.4 full-load hours (5.2: 10.8).
 
-## Scenario 8: a setpoint raise during taper
+## Scenario 8: a setpoint raise in assist
 
-The raise landed in taper; recovery closed it at once and assist took over.
+The raise landed in assist; recovery waited out the rate limit, closed the gap and assist took over.
 
-![Scenario 8: setpoint raise during taper](images/heat_stage_controller/scenario_8_raise_after_assist.png)
+![Scenario 8: setpoint raise in assist](images/heat_stage_controller/scenario_8_raise_after_assist.png)
 
-Conditions: noon to 20:00, outdoors 40 °F, setpoint 68 °F raised to 70 °F at 13:18. (The raise time was chosen in revision 5.2 to land eight minutes after an assist run had ended and the heat pump been switched off, to show the 15-minute off time delaying recovery. In revision 6.1 it lands in taper, with the heat pump still in heat mode.)
+Conditions: noon to 20:00, outdoors 40 °F, setpoint 68 °F raised to 70 °F at 13:18. (The raise time was chosen in revision 5.2 to land eight minutes after an assist run had ended and the heat pump been switched off, to show the 15-minute off time delaying recovery. In revision 6.1 the heat pump is still in assist, in heat mode.)
 
-1. **12:10, boost → assist; 13:15, assist → taper.** A short assist; the level backs off and taper takes its first step.
-2. **13:18, setpoint 68 → 70, taper → recovery.** The heat pump is still in heat mode, so recovery starts at once instead of waiting out the off time.
-3. **13:35, recovery → assist; 14:00, taper → boost.** The room reaches 70 and runs over for a while; the over-side step stops the head, assist tapers and boost takes over.
-4. **15:25 onward, assist.** 70 °F at 40 °F needs more floor than the cap allows; assist holds, with one taper at 18:20 handed back at 18:33.
+1. **12:00 to 13:19, assist.** From the warm-up. The room reads 68 to 69 and the head mostly idles, its setpoint 2 °F under its reading.
+2. **13:18, setpoint 68 → 70.** Assist sees the room 1 °F short and raises the head's setpoint by its proportional step; a minute later the room reads 2 °F short and recovery starts.
+3. **13:19 to 13:36, recovery.** Recovery asks for the head's reading + the gap, but assist changed the setpoint a minute earlier, so the rate limit holds the new one until 13:30; the head starts heating hard only then. This is the cost of one change per 10 minutes: 12 minutes 2 °F short that a recovery entered from radiant only or boost would not have.
+4. **13:36 to 16:25, assist.** The room reaches 70 and runs over for a while; the over-side step stops the head, and assist tapers at 16:25 and hands to boost at 16:40.
+5. **17:20 onward, assist.** 70 °F at 40 °F needs more floor than the cap allows; assist holds.
 
-The room read setpoint 67% of the time (revision 5.2: 45%), 2 °F short 1% of it (5.2: 2%), with 2 heat pump turn-ons (5.2: 5). It read over 24% of the time (5.2: 0%) after the raise. In 5.2 the raise had to wait out the heat pump's 15-minute off time; in 6.1 taper keeps the heat pump in heat mode, so that delay does not arise here.
+The room read setpoint 71% of the time (revision 5.2: 45%), 2 °F short 4% of it (5.2: 2%), with one heat pump turn-on (5.2: 5). It read over 22% of the time (5.2: 0%) after the raise. In 5.2 the raise had to wait out the heat pump's 15-minute off time; in 6.1 it waits out the 10-minute rate limit instead, when assist has just moved the setpoint.
 
 ## Scenario 9: a mild day with the setpoint raised 2 °F
 
-The raise went recovery, assist, taper, boost in 35 minutes; release handed back to the tekmar at 17:35.
+The raise went recovery, assist, taper, boost in 45 minutes; release handed back at 16:50.
 
 ![Scenario 9: mild day with a 2 F raise](images/heat_stage_controller/scenario_9_mild_raise.png)
 
 Conditions: 07:00 to 13:00 the next day. Setpoint 65 °F, raised to 67 °F at 09:00 and left there. Outdoors 47 °F, 51 °F by 15:00, 48 °F by 23:00, 47 °F by 07:00. No internal gains. These are close to the Living Room's conditions on 2026-11-27 and 28, when the tekmar held 65 °F on its own for a day.
 
 1. **07:00 to 09:00, radiant only.** The tekmar holds 65 °F.
-2. **09:00, setpoint 65 → 67.** The room is 2 °F short: recovery, then assist at 09:15 (the floor level seeded at 76 °F), taper at 09:30 and boost at 09:35. The heat pump ran for about half an hour.
-3. **09:35 to 16:35, boost.** The room reads 66 on and off in the morning, and the level learns up to 77.4 °F.
-4. **16:35, boost → release; 17:35, release → radiant only.** In the warm afternoon the tekmar can hold 67 °F on its own, and release hands over after an hour.
-5. **00:35, radiant only → boost.** The cooler night brings the room to 66 and boost back, with the level starting at the floor reading, 78 °F. Release is tried again at 11:30 the next morning.
+2. **09:00, setpoint 65 → 67.** The room is 2 °F short: recovery, then assist at 09:15 (the floor level seeded at 76 °F), taper at 09:30 and boost at 09:45. The heat pump ran for about 45 minutes.
+3. **09:45 to 15:50, boost.** The room reads 66 on and off in the morning, and the level learns up to 77.3 °F.
+4. **15:50, boost → release; 16:50, release → radiant only.** In the warm afternoon the tekmar can hold 67 °F on its own, and release hands over after an hour.
+5. **23:30, radiant only → boost.** The cooler night brings the room to 66 and boost back, with the level starting at the floor reading, 78 °F. Release is tried again at 04:50 and hands to radiant only at 05:50.
 
-The room read setpoint 89% of the time (revision 5.2: 88%), never 2 °F short, with one heat pump turn-on (5.2: 2).
+The room read setpoint 92% of the time (revision 5.2: 88%), never 2 °F short, with one heat pump turn-on (5.2: 2).
 
 ## Scenario 10: release tried on a 45 °F afternoon
 
@@ -400,28 +402,30 @@ Times are for revision 6.1 with the realistic head, scenarios 1 to 10 and, in th
 
 | Transition or behavior | Where to see it |
 | --- | --- |
-| radiant only → boost (integrator +30, level reset to floor reading) | Scenario 1 at 00:10, Scenario 9 at 00:35 |
+| radiant only → boost (integrator +30, level reset to floor reading) | Scenario 1 at 00:10, Scenario 9 at 23:30, Scenario 3 at 06:10 |
 | radiant only → recovery (2 °F gap) | Scenario 6 at 15:00, Scenario 9 at 09:00, Scenario 2 at 00:17 |
-| boost → recovery (2 °F gap) | Scenario 1 at 00:28 (drift), Scenario 3 at 06:30 (setpoint step) and 20:29 (drift) |
-| assist → recovery (2 °F gap) | Scenario 7 at 06:00, Scenario 3 at 18:01 (setpoint raises) |
-| taper → recovery (2 °F gap) | Scenario 8 at 13:18 (setpoint raise) |
+| boost → recovery (2 °F gap) | Scenario 1 at 00:28 (drift), Scenario 3 at 06:30 (setpoint step) and 20:17 (drift) |
+| assist → recovery (2 °F gap) | Scenario 7 at 06:00, Scenario 3 at 18:00, Scenario 8 at 13:19 (setpoint raises), Scenario 3 at 08:45 (drift) |
+| taper → recovery (2 °F gap) | Not in these runs; the Home Assistant harness checks it |
 | recovery → assist, floor level seeded from the floor reading | Scenario 6 at 15:45, Scenario 9 at 09:15, Scenario 2 at 00:35 |
-| recovery → assist, floor level kept | Scenario 1 at 00:45, Scenario 3 at 07:20, Scenario 7 at 07:08 |
-| boost → assist (integrator +60, room short) | Scenario 2 at 17:05, Scenario 5 at 14:35, Scenario 6 at 21:40, Scenario 8 at 12:10 |
-| assist → taper (20 min not short, heat pump level 1.5 °F under setpoint + offset) | Scenario 6 at 19:30, Scenario 9 at 09:30, Scenario 5 at 13:40, Scenario 4 at 10:07 |
-| taper → boost (stepped down and held; heat pump off, carry +30, floor level raised) | Scenario 6 at 19:35 and 23:20, Scenario 4 at 07:20 |
-| taper → assist (room reads short; heat pump level kept) | Scenario 4 at 06:55, Scenario 3 at 14:36, Scenario 8 at 18:33 |
+| recovery → assist, floor level kept | Scenario 1 at 00:45, Scenario 3 at 07:22, Scenario 7 at 07:08, Scenario 8 at 13:36 |
+| boost → assist (integrator +60, room short) | Scenario 2 at 15:35, Scenario 5 at 14:35, Scenario 6 at 21:25, Scenario 8 at 17:20 |
+| assist → taper (20 min not short, heat pump level 1.5 °F under setpoint + offset) | Scenario 6 at 19:30, Scenario 9 at 09:30, Scenario 5 at 13:40, Scenario 4 at 09:25 |
+| assist → taper (room reads over, heat pump level at the bottom of its window) | Scenario 3 at 22:50 (after the setback) and 20:55 |
+| Recovery's first setpoint held back by the rate limit | Scenario 8 at 13:19 to 13:30 |
+| taper → boost (stepped down and held; heat pump off, carry +30, floor level raised) | Scenario 6 at 19:45 and 23:15, Scenario 4 at 09:40, Scenario 3 at 23:05 |
+| taper → assist (room reads short; heat pump level kept) | Scenario 4 at 06:55 and 07:24, Scenario 3 at 16:55 |
 | assist held while the radiant is maxed out, heat pump modulating | Scenario 5 from 14:35, Scenario 7 throughout, Scenario 1 from 00:45 |
-| heat pump setpoint stepped 2 °F down from the level while the room reads over | Scenario 2 during the fireplace, Scenario 7 after the 22:00 setback, Scenario 8 after the raise |
-| boost → radiant only (3 h not short, room reads over) | Scenario 2 at 20:58, Scenario 4 at 11:00 |
-| boost → release (3 h not short, room at setpoint) | Scenario 9 at 16:35 and 11:30, Scenario 10 at 17:15, Scenario 3 at 04:10 |
-| release → radiant only (room held through the last step) | Scenario 9 at 17:35 |
-| release → boost (room reads short) | Scenario 10 at 18:02, Scenario 3 at 05:42, Scenario 2 at 15:45 |
-| Floor minimum at floor + 2 (room short, level above the floor) | Scenario 10 at 18:02, Scenario 3 at 20:29 |
+| heat pump setpoint stepped 2 °F down from the level while the room reads over | Scenario 7 after the 22:00 setback, Scenario 8 after the raise, Scenario 2 after 15:35 |
+| boost → radiant only (3 h not short, room reads over) | Scenario 3 at 00:55, Scenario 4 at 10:45 |
+| boost → release (3 h not short, room at setpoint) | Scenario 9 at 15:50 and 04:50, Scenario 10 at 17:15, Scenario 2 at 18:35 |
+| release → radiant only (room held through the last step, or reads over) | Scenario 9 at 16:50 and 05:50, Scenario 2 at 19:12 (reads over) |
+| release → boost (room reads short) | Scenario 10 at 18:02 |
+| Floor minimum at floor + 2 (room short, level above the floor) | Scenario 10 at 18:02, Scenario 3 at 20:17 |
 | Floor minimum at floor + 1 during assist and taper | Every assist period |
 | Level learning upward in boost | Scenario 9 before noon, Scenario 6 in the evening |
-| Floor minimum stops holding at 2 °F over | Scenario 2 during the fireplace |
-| Winter: assist held around the clock, heat pump modulating, floor at its cap | Cold spell from day 2 (96% of the last two days), cold return from 19:40 |
+| Floor minimum stops holding at 2 °F over | Scenario 3 after the 22:30 setback, Scenario 7 after the 22:00 setback |
+| Winter: assist held around the clock, heat pump modulating, floor at its cap | Cold spell from day 3 (99% of the last two days), cold return from 19:40 |
 | Winter: assist held overnight after a return from away while the floor climbs back | Mild return 17:48 to 08:15, boost return 17:57 to 10:10 |
 
 The freeze rest does not appear in revision 6.1's runs: in scenario 7, the one below the freeze threshold, assist stays armed throughout.

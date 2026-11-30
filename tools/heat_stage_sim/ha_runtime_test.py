@@ -271,6 +271,69 @@ async def main(config_dir):
     check("recovery->assist: level re-seeded (63.5), setpoint 64", s["stage"] == "assist" and s["level"] == 63.5
           and s["hp_sp"] == 64, s)
 
+    # 11b. Recovery with the room back at setpoint inside its 15 minutes: just
+    # the gap (63 + 0), not reading + 2. The last change was 9.7 minutes ago:
+    # with the half-minute slack it goes through.
+    await stage("recovery", minutes_ago=5)
+    await setn("input_number.t_living_room_room", 65)
+    await set_ago(stamp, 9.7)
+    await run()
+    s = st()
+    check("recovery, room at setpoint: head reading + gap (63 + 0); change allowed at 9.7 minutes",
+          s["stage"] == "recovery" and s["hp_sp"] == 63, s)
+
+    # 11c. The rate limit still holds at 9 minutes; at 11, reading short again
+    # in recovery gets at least reading + 2 (65)
+    await setn("input_number.t_living_room_room", 64)
+    await set_ago(stamp, 9)
+    await run()
+    s = st()
+    check("rate limit: change held back at 9 minutes", s["stage"] == "recovery" and s["hp_sp"] == 63, s)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("recovery, room 1 F short: at least head reading + 2 (65)", s["hp_sp"] == 65, s)
+
+    # 11d. Taper with nothing left to step down (level at the bottom of the
+    # window, 63 - 2 = 61): it still holds one step before boost
+    await setn(f"input_number.hsc_{lr}_hp_level", 61)
+    await setn("input_number.t_living_room_room", 65)
+    await set_ago(f"input_datetime.hsc_{lr}_last_short", 30)
+    await stage("taper", minutes_ago=5)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("taper with no step left: holds 61 for one step", s["stage"] == "taper" and s["hp_sp"] == 61, s)
+    await stage("taper", minutes_ago=14.7)
+    await run()
+    s = st()
+    check("taper->boost at 14.7 minutes in stage (half-minute slack)", s["stage"] == "boost"
+          and s["hp_mode"] == "off", s)
+
+    # 11e. Level at the bottom of the window with the head reading above
+    # setpoint + offset. At setpoint the offset gate decides (63 - 64.05: no
+    # taper); reading over, the bottom of the window is enough.
+    await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room", "hvac_mode": "heat"})
+    await stage("assist", minutes_ago=60)
+    await setn("input_number.t_living_room_hp", 65)
+    await setn(f"input_number.hsc_{lr}_hp_level", 63)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("assist: level at the window bottom, room at setpoint: no taper", s["stage"] == "assist"
+          and s["hp_sp"] == 63, s)
+    await setn("input_number.t_living_room_hp", 66)
+    await setn("input_number.t_living_room_room", 66)
+    await setn(f"input_number.hsc_{lr}_hp_level", 64)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("assist: room reads over, level at the window bottom (64): taper", s["stage"] == "taper"
+          and s["hp_sp"] == 64, s)
+    await setn("input_number.t_living_room_hp", 63)
+    await setn("input_number.t_living_room_room", 64)
+    await setn(f"input_number.hsc_{lr}_hp_offset", -1.0)
+
     # 12. Recovery during a dropout: still relative to what the head reads (70 + 3)
     await stage("recovery", minutes_ago=1)
     await setn("input_number.t_living_room_room", 62)

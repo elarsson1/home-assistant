@@ -49,7 +49,7 @@
 
   <!-- assist -> taper (upper) and taper -> assist (lower) -->
   <path class="arrow" d="M920,160 L877,160"/>
-  <path class="line" d="M897,127 L897,158" stroke-dasharray="2 3"/>
+  <path class="line" d="M897,129 L897,158" stroke-dasharray="2 3"/>
   <path class="arrow" d="M875,202 L918,202"/>
   <path class="line" d="M897,204 L897,234" stroke-dasharray="2 3"/>
 
@@ -108,7 +108,7 @@
     <text class="box-title" x="616" y="476" fill="#1f1f1f">recovery</text>
     <text class="box-text" x="616" y="498">floor minimum: untouched</text>
     <text class="box-text" x="616" y="516">heat pump: its reading</text>
-    <text class="box-text" x="616" y="534">+ the gap (at least + 2)</text>
+    <text class="box-text" x="616" y="534">+ the gap (≥ +2 if short)</text>
   </g>
 
   <!-- ===== labels ===== -->
@@ -122,13 +122,14 @@
   <text class="label halo" x="447" y="250" text-anchor="middle">reads short;</text>
   <text class="label halo" x="447" y="266" text-anchor="middle">integrator 0, level kept</text>
 
-  <text class="label halo" x="672" y="250" text-anchor="middle">stepped down, held 15 min;</text>
+  <text class="label halo" x="672" y="250" text-anchor="middle">stepped down (≥ 1 step), held 15 min;</text>
   <text class="label halo" x="672" y="266" text-anchor="middle">heat pump off,</text>
   <text class="label halo" x="672" y="282" text-anchor="middle">integrator +30,</text>
   <text class="label halo" x="672" y="298" text-anchor="middle">level raised to floor</text>
 
-  <text class="label halo" x="897" y="106" text-anchor="middle">20 min not short, level</text>
-  <text class="label halo" x="897" y="122" text-anchor="middle">1.5 °F under set + offset</text>
+  <text class="label halo" x="897" y="97" text-anchor="middle">20 min not short; level 1.5 °F</text>
+  <text class="label halo" x="897" y="111" text-anchor="middle">under set + offset, or at its</text>
+  <text class="label halo" x="897" y="125" text-anchor="middle">window bottom while over</text>
   <text class="label halo" x="897" y="250" text-anchor="middle">reads short;</text>
   <text class="label halo" x="897" y="266" text-anchor="middle">level kept</text>
 
