@@ -26,7 +26,7 @@ Coordinate the radiant floor and the heat pump in the Living Room and Den so tha
 
 - The radiant floor carries as much of the load as it can.
 - The heat pump runs only when the radiant cannot hold or reach setpoint in a reasonable time.
-- The room does not overshoot setpoint.
+- The room does not overshoot setpoint. The comfort target is the room's true temperature within 1 F of setpoint either way, a 2 F band; more crossings of setpoint are acceptable if the band is narrower (section 12 measures it in simulation).
 - A loss of Home Assistant or of either thermostat leaves both devices at ordinary settings.
 
 It replaced two earlier automations, both now removed: one that set the floor minimum from a heat-loss regression on outdoor temperature, and one that switched the heat pump on and off from outdoor temperature alone (section 2).
@@ -653,7 +653,25 @@ Alternatives simulated:
 - **Other taper gates for 6.1**: how far the level had fallen since assist started (assist stayed armed for days after a return from away, because the seed is taken while the room is cold); the level against the head's reading + the gap (that reference jumps with the reading's bins and tripped taper on cold afternoons); an hour without the head being asked to heat (2.9 times the turn-ons). Setpoint + offset, a slow average, was the only one better than revision 6 on everything.
 - **`rest_droop` 4 instead of 3** once the offset left the rest: identical results.
 
-Simulated, 838 hours: the ten scenarios, the week of 2026-11-30 at 65 °F, steady 25 to 40 °F and the four winter scenarios below. The "realistic" head reads and takes setpoints through hass-kumo's tables and reads up to 1 F relatively colder while it heats ([`realism_eval.py`](../tools/heat_stage_sim/realism_eval.py)):
+Simulated, 838 hours: the ten scenarios, the week of 2026-11-30 at 65 °F, steady 25 to 40 °F and the four winter scenarios below. The "realistic" head reads and takes setpoints through hass-kumo's tables and reads up to 1 F relatively colder while it heats ([`realism_eval.py`](../tools/heat_stage_sim/realism_eval.py)).
+
+**Comfort band (the headline measure).** The share of time the room's true temperature is within 1, 1.5 and 2 F of setpoint, over controlled time: all hours except the climb or coast after each setpoint change, until the room first gets within 1 F of the new setpoint, and except the fireplace and dinner-party scenarios, where extra heat takes the room over whatever the controller does. That leaves 792 of the 838 hours. True temperature, not the tekmar's whole-degree reading: a reading of 69 against a setpoint of 68 starts at about 68.5 F, inside the band.
+
+| Realistic head, 792 h | Revision 5.2 | Revision 6.1 | (Revision 6) |
+|---|---|---|---|
+| **Within ±1 F** (the target) | 86.5% | **97.1%** | 88.8% |
+| Within ±1.5 F | 97.5% | 99.3% | 95.6% |
+| Within ±2 F | 99.8% | 99.8% | 98.7% |
+| More than 1 F below | 11.5% | 1.0% | 2.8% |
+| More than 1 F above | 2.0% | 1.9% | 8.4% |
+| More than 1.5 F below | 1.9% | 0.0% | 0.4% |
+| More than 1.5 F above | 0.7% | 0.7% | 4.0% |
+| More than 2 F off | 0.2% | 0.2% | 1.3% |
+| Mean, spread (F) | −0.37, 0.56 | −0.10, 0.47 | −0.02, 0.65 |
+
+Revision 6.1 narrows the band by removing almost all of 5.2's time under it (the tekmar's droop and assist's on/off control), without going over it more often. By weather, within ±1 F, 5.2 → 6.1: cold weather where the heat pump is needed (452 h) 83% → 99%; mild and boost weather (315 h) 92% → 95%; the setback day and raises 87% → 95%. In the fireplace and party scenarios, left out above, both revisions are within ±1 F about half the time (47% and 53%), nearly all the rest over setpoint. Under the other head conditions revision 6.1 was within ±1 F 94 to 98% of controlled time, against 72 to 94% for 5.2 (the low end with a head that starts 1 F under its setpoint and stops 2 F over).
+
+**Operating totals**, all 838 hours:
 
 | Realistic head | Revision 5.2 | Revision 6.1 | (Revision 6) |
 |---|---|---|---|
@@ -687,7 +705,7 @@ Dropouts, realistic head, the head on its internal sensor:
 | Assist, 4 hours, 3 F cold | 4 min | 3 min |
 | Recovery from 60 °F, 2 hours, 5 F warm | 221 min | 70 min |
 
-The costs: about 23% more heat pump energy than 5.2, because the room is held nearer setpoint; more time reading over (100 hours against 77); in steady cold the room makes a slow sawtooth of about ±0.75 F every few hours, the limit of a loop on a whole-degree reading; and assist stays armed overnight after a return from away, with the heat pump mostly idling, while the floor climbs back. In the mild and boost-weather returns the heat pump is still re-armed for short runs on the following nights; that comes from the staging thresholds, not from assist, and 5.2 does the same with more turn-ons (radiant only discards the learned level at midday, boost restarts from the floor reading in the evening, and in mild weather the floor recovers slowly).
+The costs: about 23% more heat pump energy than 5.2, because the room is held nearer setpoint; more time with the tekmar reading over (100 hours against 77), which is mostly time between 68.5 and 69 F true and inside the band (time more than 1 F over is unchanged, 1.9% against 2.0%); in steady cold the room makes a slow sawtooth of about ±0.75 F every few hours, the limit of a loop on a whole-degree reading; and assist stays armed overnight after a return from away, with the heat pump mostly idling, while the floor climbs back. In the mild and boost-weather returns the heat pump is still re-armed for short runs on the following nights; that comes from the staging thresholds, not from assist, and 5.2 does the same with more turn-ons (radiant only discards the learned level at midday, boost restarts from the floor reading in the evening, and in mild weather the floor recovers slowly).
 
 Checked for revision 6.1: earlier revisions in the simulator give results identical to before the change; Home Assistant's config check is clean; [`ha_runtime_test.py`](../tools/heat_stage_sim/ha_runtime_test.py) runs the package in Home Assistant 2026.11.3 with stand-in entities and passes all 26 checks with no warnings logged: seeding, the window and anti-windup, the rate limit, the 2 F over-side step, a level left at 40 on deploy, a stamp in the future, the taper gate and steps, taper → assist, taper → boost, reading-relative recovery (also during a dropout), the level re-seeded in a dropout and on reconnect, the offset not learned from an untrusted reading, radiant off in taper, the freeze rest without the offset (constant when the offset moves) and a disabled zone.
 
@@ -721,6 +739,7 @@ To roll back to revision 5.2: set both stage helpers to `boost` first if either 
 
 Things to watch and tune first:
 
+- The comfort band (section 12): how much of the time the room is more than 1 F under or over setpoint, outside setpoint changes. The simulation says about 1% under and 2% over in 6.1, against 12% under for 5.2. The tekmar's whole-degree reading cannot show this; use the head's or another finer room sensor and allow for its offset.
 - Revision 6.1: in the Mitsubishi's history, its setpoint should change at most 6 times an hour and typically once or twice; constant changes every 10 minutes would point to Kumo reporting back a different value from the one written. `hsc_<zone>_hp_level` shows what assist works from; sitting at the edge of the window for long stretches would suggest the window is too narrow. `level_rise_minutes_per_degree`: lower it if the room sits short in assist. `level_settle_minutes_per_degree`: raise it if the heat pump backs off and the room sags. `taper_start_backoff`: raise it toward −1 if assist stays armed too long with the heat pump idle; lower it if taper often hands back to assist. `heat_pump_window_lead`: the most assist asks of the head above its own reading. `heat_pump_min_minutes_between_changes`: the rate limit.
 
 - `floor_max_lead`: at 2 boost can take the tekmar to a continuous call when the level and the nudge ask for it; at 1 it is capped at about 72% on. Go back to 1 if the floor minimum is rewritten more often than the tekmar tolerates, or if the room starts overshooting after a shortfall.

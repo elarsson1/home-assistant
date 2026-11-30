@@ -16,7 +16,20 @@ Revision 6.1 changes only how the controller runs the heat pump. Boost, release,
 6. **The learned offset no longer places any setpoint.** It is still learned (as in 5.2, in every stage) and decides whether the head's reading can be trusted and when assist may taper.
 7. Two new helpers per zone, a new stage option, thirteen new tunables, one tunable removed.
 
-Simulated, 838 hours with the realistic head, 5.2 → 6.1: heat pump turn-ons 282 → 55, setpoint changes 1910 → 1264, modeled compressor starts 895 → 441, hours reading short 323 → 167, hours 2 °F short 24.0 → 6.1, recovery minutes with the head idle 649 of 1897 → 16 of 490. Costs: hours reading over 77 → 100 and heat pump energy 117 → 144 full-load hours. In a sustained cold spell assist holds almost around the clock with the floor at its cap and the heat pump modulating; in a 4-hour sensor dropout the room no longer sags.
+**Comfort band, the headline measure.** The room's true temperature against setpoint, simulated with the realistic head over 792 hours of controlled time (every scenario except the fireplace and dinner party, and leaving out the climb or coast after each setpoint change until the room first gets within 1 °F):
+
+| Realistic head, 792 h of controlled time | 5.2 | 6.1 |
+|---|---|---|
+| **Within ±1 °F** (the target) | 86.5% | **97.1%** |
+| Within ±1.5 °F | 97.5% | 99.3% |
+| Within ±2 °F | 99.8% | 99.8% |
+| More than 1 °F below / above | 11.5% / 2.0% | 1.0% / 1.9% |
+| More than 1.5 °F below / above | 1.9% / 0.7% | 0.0% / 0.7% |
+| More than 2 °F off | 0.2% | 0.2% |
+
+6.1 holds the 2 °F band (±1 °F) 97% of the time against 87%, by removing nearly all of 5.2's time under it, without going over it more often. Cold weather where the heat pump is needed: 83% → 99%.
+
+Operating totals, all 838 hours, 5.2 → 6.1: heat pump turn-ons 282 → 55, setpoint changes 1910 → 1264, modeled compressor starts 895 → 441, hours reading short 323 → 167, hours 2 °F short 24.0 → 6.1, recovery minutes with the head idle 649 of 1897 → 16 of 490. Costs: hours with the tekmar reading over 77 → 100 (mostly 68.5 to 69 °F true, inside the band; time more than 1 °F over is unchanged) and heat pump energy 117 → 144 full-load hours. In a sustained cold spell assist holds almost around the clock with the floor at its cap and the heat pump modulating; in a 4-hour sensor dropout the room no longer sags.
 
 ## 2. Why
 
@@ -166,7 +179,7 @@ Changed meaning: `assist_hold_minutes` (20) now gates assist → taper; `assist_
 | `tools/heat_stage_sim/simulator.py` | Changed | Revision 6.1 port (default), optional realistic head |
 | `tools/heat_stage_sim/scenarios.py` | Changed | `this_week`, `diurnal()`, four winter scenarios |
 | `tools/heat_stage_sim/heat_pump_eval.py` | New, 126 lines | 5.2 vs 6.1 per scenario under four head models |
-| `tools/heat_stage_sim/realism_eval.py` | New, 110 lines | 5.2, 6.1 and 6 against the realistic head, and dropouts |
+| `tools/heat_stage_sim/realism_eval.py` | New, 160 lines | 5.2, 6.1 and 6 against the realistic head: the comfort band, operating totals, and dropouts |
 | `tools/heat_stage_sim/winter_report.py` | New, 198 lines | Winter scenarios report and charts |
 | `tools/heat_stage_sim/ha_runtime_test.py` | New, 365 lines | Runs the package in a real Home Assistant |
 | `tools/heat_stage_sim/make_report.py` | Changed | Runs revision 6.1 with the realistic head for the scenarios doc's charts; the revision-against-revision tables keep their revisions |
@@ -189,7 +202,7 @@ Changed meaning: `assist_hold_minutes` (20) now gates assist → taper; `assist_
 ### 7.3 `heat_pump_eval.py`, `realism_eval.py`, `winter_report.py`
 
 - `heat_pump_eval.py`: per scenario, 5.2 vs 6.1, leading with what the controller sends (setpoint changes, shortest gap, largest step, reversals, turn-ons), then modeled starts and run length, energy, stage time and the setpoint band, under four guesses at the head's thermostat.
-- `realism_eval.py`: totals over all 838 hours for 5.2, 6.1 and 6 under six head conditions, then dropout cases (1 and 4 hours in assist, 2 hours through recovery; internal sensor 5 °F warm or 3 °F cold).
+- `realism_eval.py`: for 5.2, 6.1 and 6 under six head conditions, the comfort band first (share of controlled time within ±1, ±1.5 and ±2 °F true, and beyond 1, 1.5 and 2 °F below and above; `controlled_deviations()` and `comfort_band()`), then operating totals over all 838 hours, then dropout cases (1 and 4 hours in assist, 2 hours through recovery; internal sensor 5 °F warm or 3 °F cold).
 - `winter_report.py`: stage timelines, per-day stage hours and last-48-hour steady state for the winter scenarios, and the `rev61_*.png` charts (5.2 left, 6.1 right), with the realistic head (`--ideal` for the plain one; matplotlib needed).
 
 ### 7.4 `ha_runtime_test.py` (the Home Assistant harness)
@@ -218,7 +231,8 @@ About six minutes; exit status 1 if a check fails.
 
 ## 8. Validation
 
-- **Simulator, realistic head**, 838 hours: the summary numbers in section 1. Under the five other head conditions (reading warmer while heating, tighter and wider on/off bands, a slow inverter, the idealized head) 6.1 had the least time 2 °F short in every case (6.2 to 6.9 hours, against 7.7 to 130 for 5.2) and fewer turn-ons than 5.2 in every case. No two setpoint changes closer than 10 minutes in any run.
+- **Comfort band, realistic head**: within ±1 °F 86.5% → 97.1% of controlled time; by weather, cold where the heat pump is needed (452 h) 83% → 99%, mild and boost weather (315 h) 92% → 95%, the setback day and raises 87% → 95%. Under the five other head conditions 6.1 was within ±1 °F 94 to 98% of the time, 5.2 72 to 94% (the low end with the wider on/off band). The never-deployed 6 managed 88.8%, with 8.4% more than 1 °F over. In the fireplace and party scenarios, left out of the band, both are within ±1 °F about half the time (47% and 53%), the rest nearly all over.
+- **Simulator, realistic head**, 838 hours: the operating totals in section 1. Under the five other head conditions (reading warmer while heating, tighter and wider on/off bands, a slow inverter, the idealized head) 6.1 had the least time 2 °F short in every case (6.2 to 6.9 hours, against 7.7 to 130 for 5.2) and fewer turn-ons than 5.2 in every case. No two setpoint changes closer than 10 minutes in any run.
 - **Winter scenarios, realistic head**: cold spell 65 → 10 turn-ons, and the last two days 96% in assist with 2 turn-ons (5.2: 28); cold return 43 → 3; mild return 11 → 4, radiant only by 12:46 the next day; boost return 13 → 5, radiant only by 18:25.
 - **Scenarios 1 to 10, realistic head**: 6.1 reads setpoint more often than 5.2 in nine and the same in quiet 45 °F (which neither needs the heat pump for), with fewer or equal turn-ons in every one; the peak room temperature while the heat pump runs is within 1 °F of setpoint outside the setback returns.
 - **Dropouts**: 4 hours in assist with the internal sensor 5 °F warm, 259 → 0 minutes 2 °F short; 2 hours through recovery, 221 → 70.
@@ -234,7 +248,7 @@ Most important first.
 2. **Kumo echo.** If the entity reports back a different °F value from the one written, the script resends every 10 minutes (capped by the rate limit, but constant writes). Check the first day.
 3. **The window.** ±2 °F around the head's reading caps what assist can ask. In simulation that was enough down to the 21 °F lows; a level sitting at the top of the window for long stretches would say otherwise (`heat_pump_window_lead`).
 4. **The taper gate uses the offset.** An offset error only moves when taper starts, and a premature taper hands back to assist on the next short reading; but it is the one place the offset still matters.
-5. **More heat pump energy and more time reading over** than 5.2 (comfort first in assist): +23% energy, 100 hours over against 77. Knobs: `heat_pump_over_step` (the overshoot), `heat_pump_proportional_step`, `level_rise_minutes_per_degree`, `level_settle_minutes_per_degree`.
+5. **More heat pump energy and more time reading over** than 5.2 (comfort first in assist): +23% energy, 100 hours reading over against 77; but time more than 1 °F over true is unchanged (1.9% against 2.0% of controlled time), so the extra is inside the band. Knobs: `heat_pump_over_step` (the overshoot), `heat_pump_proportional_step`, `level_rise_minutes_per_degree`, `level_settle_minutes_per_degree`.
 6. **Slow swing in steady cold**: about ±0.75 °F every few hours in the model.
 7. **Assist stays armed overnight** after a return from away in mild weather, the heat pump mostly idling while the floor climbs back.
 8. **Night-time re-arming in mild weather**, unchanged from 5.2 (staging thresholds; deferred).

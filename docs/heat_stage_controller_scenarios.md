@@ -20,7 +20,7 @@ Revision 6.1 changes how the controller runs the heat pump. Up to 5.2 assist set
 
 Two things to know:
 
-1. In boost the room is held in the bottom half of the setpoint band, about 67.5 °F against 68, because every decision runs on whole-degree readings. Revision 6.1's assist holds it nearer setpoint (about 0.2 °F under on average in the cold scenarios), with a slow swing of about ±0.75 °F.
+1. The comfort measure is the band: the room's true temperature within 1 °F of setpoint either way. Over 792 simulated hours of controlled time revision 6.1 is within it 97% of the time against 87% for 5.2, nearly all of the difference being time 5.2 spends more than 1 °F under (12% against 1%). In boost the room still sits in the bottom half of the band, about 67.5 °F against 68, because every decision runs on whole-degree readings; revision 6.1's assist holds it nearer setpoint, with a slow swing of about ±0.75 °F.
 2. On a fireplace evening, boost still hands straight to radiant only three hours after the last short reading while the room is warm (the room reads over, so there is nothing to test), and the level it held is discarded. With the new hand-off the sag afterwards is caught by assist, so this no longer matters much.
 
 ## The control structure
@@ -205,6 +205,19 @@ The scenarios:
 ## Revision 6.1: the heat pump in assist
 
 Revision 6.1 gives the heat pump in assist a slow PI loop of its own, in the head's own frame: a learned level, the head setpoint that holds the room, plus 0.5 °F while the room reads short and minus 2 °F while it reads over, kept within 2 °F of the head's reading and changed at most once every 10 minutes. Up to 5.2 assist flipped the heat pump between its own reading + 1 and − 1 on every flicker of the tekmar reading. When the room has held for 20 minutes and the level has come down 1.5 °F under setpoint + offset, a new `taper` stage steps the heat pump down to 2 °F under its reading and hands back to boost. The design doc, section 8, has the rules, and why they work in the head's frame rather than on the learned offset (hass-kumo's uneven °F/°C tables, and a sensor offset that shifts while the head heats).
+
+**The comfort band.** The headline measure is how far the room's true temperature strays from setpoint, over controlled time: every simulated hour except the fireplace and dinner-party scenarios (extra heat takes the room over whatever the controller does) and the climb or coast after each setpoint change, until the room first gets within 1 °F of the new setpoint. That is 792 of 838 hours. The target is within 1 °F either way, a 2 °F band; crossing setpoint more often is fine if the band is narrower.
+
+| Realistic head, 792 h of controlled time | 5.2 | 6.1 |
+|---|---|---|
+| **Within ±1 °F** (the target) | 86.5% | **97.1%** |
+| Within ±1.5 °F | 97.5% | 99.3% |
+| Within ±2 °F | 99.8% | 99.8% |
+| More than 1 °F below / above | 11.5% / 2.0% | 1.0% / 1.9% |
+| More than 1.5 °F below / above | 1.9% / 0.7% | 0.0% / 0.7% |
+| More than 2 °F off | 0.2% | 0.2% |
+
+Revision 6.1 removes almost all of 5.2's time under the band and does not add time over it. By weather, within ±1 °F, 5.2 → 6.1: cold weather where the heat pump is needed 83% → 99%, mild and boost weather 92% → 95%, the setback day and raises 87% → 95%. [`realism_eval.py`](../tools/heat_stage_sim/realism_eval.py) prints the band under six head conditions; 6.1 is within ±1 °F 94 to 98% of the time in all of them.
 
 These runs use the realistic head: readings and setpoints through hass-kumo's tables, and an MHK2 that reads up to 1 °F relatively colder while the head heats, as on the first live day. The head's real run state cannot be observed (the Kumo entity's heating/idle status is derived from the setpoint), so the modeled compressor starts depend on a guess at the head's own thermostat; setpoint changes and turn-ons are what the controller itself sends. In each chart revision 5.2 is on the left and revision 6.1 on the right: room and outdoor temperature at the top, floor and floor minimum in the middle (the dotted line is the 85 °F cap), heat pump output and its setpoint relative to the room setpoint at the bottom. The background shows the stage.
 
@@ -422,7 +435,7 @@ The freeze rest does not appear in revision 6.1's runs: in scenario 7, the one b
 - **The shortcut from assist.** The simulator cannot show what it gains, because its heat pump already runs at full output on assist's 1 °F call. Watch how fast a setpoint step made during assist closes, compared with one made from boost.
 - **Heat pump cycling inside assist** (revision 5.2). The setpoint flipped between the heat pump's own reading + 1 and − 1 each time the tekmar reading moved between short and setpoint, and in the long assists of scenarios 5 and 7 the modeled compressor stopped and started every 15 to 20 minutes. Revision 6.1 replaces that rule; see its section above and the design doc, section 12.
 - **Revision 6.1 in the real house.** Whether the head modulates down on a setpoint held within a degree or two of its reading or cycles at its own thermostat (the simulator's head is a guess: the Kumo entity does not report the real run state); whether Kumo Cloud reports back the setpoint written, since the unit works in 0.5 °C steps; whether one setpoint change per 10 minutes keeps up when the load steps; whether ±2 °F around the head's reading is enough room in deep cold; and the size of the room's slow swing in steady cold.
-- **The room sits in the bottom half of the setpoint band** in boost, around 67.5 to 67.7 °F against 68. A whole-degree reading cannot do better. Revision 6.1's assist sits nearer setpoint.
+- **The room sits in the bottom half of the setpoint band** in boost, around 67.5 to 67.7 °F against 68. A whole-degree reading cannot do better. Revision 6.1's assist sits nearer setpoint. Watch the comfort band on the real house: time more than 1 °F under or over setpoint, on a sensor finer than the tekmar's whole degree.
 - **What the model cannot tell.** The tekmar's floor-loop duty below the floor reading (the measurement listed in the design doc, section 12), why the tekmar reading swings two to three times more than the room, and how the real heat pump modulates with the MHK2.
 
 ## How the simulation works
