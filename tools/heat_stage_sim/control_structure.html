@@ -23,7 +23,7 @@
     </marker>
   </defs>
 
-  <text class="title" x="20" y="32">Two loops sit on top of the tekmar; only setpoints leave Home Assistant</text>
+  <text class="title" x="20" y="32">Two outer loops sit on top of the local controls; only setpoints leave Home Assistant</text>
 
   <!-- readings -->
   <rect class="box" x="20" y="165" width="250" height="110" rx="10"/>
@@ -38,36 +38,40 @@
   <text class="box-text" x="330" y="109">runs on each reading or setpoint change,</text>
   <text class="box-text" x="330" y="127">and every 5 minutes</text>
 
-  <rect class="inner" x="330" y="145" width="320" height="82" rx="9"/>
-  <text class="box-title" x="346" y="171">Staging integrator</text>
-  <text class="box-text" x="346" y="192">degree-minutes of shortfall</text>
-  <text class="box-text" x="346" y="211">+30 starts boost, +60 arms assist</text>
+  <rect class="inner" x="330" y="140" width="320" height="76" rx="9"/>
+  <text class="box-title" x="346" y="164">Staging integrator</text>
+  <text class="box-text" x="346" y="184">degree-minutes of shortfall</text>
+  <text class="box-text" x="346" y="202">+30 starts boost, +60 arms assist</text>
 
-  <rect class="inner" x="330" y="255" width="320" height="100" rx="9"/>
-  <text class="box-title" x="346" y="281">State machine</text>
-  <text class="box-text" x="346" y="302">stages: radiant only, release, boost,</text>
-  <text class="box-text" x="346" y="321">assist, recovery</text>
-  <text class="box-text" x="346" y="340">one step at a time; 2 °F short skips to recovery</text>
+  <rect class="inner" x="330" y="228" width="320" height="82" rx="9"/>
+  <text class="box-title" x="346" y="252">State machine</text>
+  <text class="box-text" x="346" y="272">radiant only, release, boost, assist, taper,</text>
+  <text class="box-text" x="346" y="290">recovery; 2 °F short skips to recovery</text>
 
-  <rect x="330" y="383" width="320" height="117" rx="9" fill="#dce8f6" stroke="#2a78d6" stroke-width="2"/>
-  <text class="box-title" x="346" y="409">Floor loop (outer PI)</text>
-  <text class="box-text" x="346" y="430">minimum = learned level + nudge,</text>
-  <text class="box-text" x="346" y="449">clipped to floor − 2 to + 1 °F;</text>
-  <text class="box-text" x="346" y="468">top of the window in assist,</text>
-  <text class="box-text" x="346" y="487">stepped down to floor − 2 in release</text>
+  <rect x="340" y="322" width="310" height="82" rx="9" fill="#fbe3d6" stroke="#e8743b" stroke-width="2"/>
+  <text class="box-title" x="356" y="346">Heat pump loop (outer PI)</text>
+  <text class="box-text" x="356" y="366">level +0.5 short / −2 over, within the head's</text>
+  <text class="box-text" x="356" y="384">reading ± 2 °F; ≤ 1 change / 10 min</text>
+
+  <rect x="340" y="416" width="310" height="94" rx="9" fill="#dce8f6" stroke="#2a78d6" stroke-width="2"/>
+  <text class="box-title" x="356" y="440">Floor loop (outer PI)</text>
+  <text class="box-text" x="356" y="460">minimum = learned level + nudge, clipped</text>
+  <text class="box-text" x="356" y="478">to floor − 2 .. + 2 °F; floor + 1 in assist</text>
+  <text class="box-text" x="356" y="496">and taper; stepped down in release</text>
 
   <path class="arrow" d="M270,200 L328,200"/>
-  <path class="arrow" d="M490,227 L490,253"/>
-  <path class="arrow" d="M490,355 L490,381"/>
+  <path class="arrow" d="M490,216 L490,226"/>
+  <path class="arrow" d="M490,310 L490,320"/>
+  <path class="arrow" d="M330,280 L320,280 L320,463 L338,463"/>
 
   <!-- Mitsubishi -->
   <rect class="box" x="720" y="60" width="260" height="118" rx="10"/>
   <text class="box-title" x="736" y="87">Mitsubishi head</text>
   <text class="box-text" x="736" y="108">MLZ-KP cassette, Kumo Cloud</text>
   <text class="box-text" x="736" y="127">HA sets mode and setpoint</text>
-  <text class="box-text" x="736" y="146">own inverter control on its</text>
-  <text class="box-text" x="736" y="165">MHK2 wall thermostat</text>
-  <path class="arrow" d="M650,305 L686,305 L686,119 L718,119"/>
+  <text class="box-text" x="736" y="146">inner loop: its own inverter</text>
+  <text class="box-text" x="736" y="165">control on the MHK2 reading</text>
+  <path class="arrow" d="M650,363 L686,363 L686,119 L718,119"/>
 
   <!-- tekmar -->
   <rect class="box" x="720" y="245" width="260" height="105" rx="10"/>
@@ -75,7 +79,7 @@
   <text class="box-text" x="736" y="293">air loop P on the room</text>
   <text class="box-text" x="736" y="312">floor loop P on the minimum</text>
   <text class="box-text" x="736" y="331">calls when either asks</text>
-  <path class="arrow" d="M650,441 L702,441 L702,297 L718,297"/>
+  <path class="arrow" d="M650,463 L702,463 L702,297 L718,297"/>
 
   <!-- radiant floor -->
   <rect class="box" x="720" y="405" width="260" height="95" rx="10"/>

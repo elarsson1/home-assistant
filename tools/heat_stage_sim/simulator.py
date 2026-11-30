@@ -3,8 +3,10 @@
 Two parts:
 
 * HeatStageController: a line-by-line port of steps 3 to 8 of the controller
-  automation, revision 5.2, with the Living Room tunables. revision="5.1",
-  "5" and "4.1" run earlier logic, for comparison.
+  automation, revision 6.1, with the Living Room tunables. revision="5.2",
+  "5.1", "5" and "4.1" run earlier logic, for comparison; revision="6" runs
+  a candidate that was simulated but never deployed (the heat pump setpoint
+  built on the learned offset plus a trim).
 
 * RoomModel: a simplified two-node model of the Living Room (floor and room
   air) plus the tekmar 561, the boiler supply and the heat pump. It is tuned
@@ -17,7 +19,7 @@ minute. Temperatures are in degrees F, time in minutes.
 import math
 import random
 
-# Living Room tunables, as at the top of the controller automation (revision 5.2).
+# Living Room tunables, as at the top of the controller automation (revision 6.1).
 DEFAULT_TUNABLES = dict(
     freeze_protect_outdoor_temp=20,
     rest_droop=3,
@@ -45,19 +47,69 @@ DEFAULT_TUNABLES = dict(
     assist_floor_lead=1,
     offset_learning_rate=0.05,
     offset_max_deviation=3,
+    # Revision 6: the heat pump in assist and taper
+    heat_pump_min_minutes_between_changes=10,
+    assist_start_bias=-0.5,
+    level_rise_minutes_per_degree=30,
+    level_settle_minutes_per_degree=120,
+    level_over_minutes_per_degree=30,
+    heat_pump_proportional_step=0.5,
+    heat_pump_over_step=2,       # revision 6.1: heat pump setpoint step down while the room reads over
+    trim_min=-3,                 # revision 6 only (the trim)
+    trim_max=2,
+    taper_start_backoff=-1.5,
+    taper_step_minutes=15,
+    taper_end_trim=-2.5,         # revision 6 only
+    # Revision 6.1: the heat pump level, in the head's own frame
+    heat_pump_window_lead=2,            # heat pump command at most this far above the head's reading
+    heat_pump_window_lag=2,             # ...and at most this far below it
+    taper_end_below_reading=2,   # taper steps down to the head's reading minus this
+    recovery_min_lead=2,         # recovery asks for at least the head's reading plus this (while short)
+    taper_at_window_bottom="over",  # review 1.2: also taper once the level sits at the bottom of the window:
+                                    # "over" while the room reads over, "always", or "off"
 )
 
 # Tunables that differed in earlier revisions
 REVISION_TUNABLES = {
+    "6.1": {},
+    "6": {"assist_start_bias": 0},          # simulated candidate, never deployed
     "5.2": {},
     "5.1": {"floor_max_lead": 1},
     "5": {"floor_max_lead": 1},
     "4.1": {"rest_droop": 2, "freeze_protect_outdoor_temp": 30, "floor_max_lead": 1},
 }
 LADDER_REVISIONS = ("5", "5.1", "5.2")     # recovery hands off to assist, and so on
-RELEASE_REVISIONS = ("5.1", "5.2")         # boost ends through the release stage
+RELEASE_REVISIONS = ("5.1", "5.2", "6", "6.1")  # boost ends through the release stage
+LADDER_REVISIONS = LADDER_REVISIONS + ("6", "6.1")
+TRIM_REVISIONS = ("6", "6.1")             # heat pump PI loop in assist, rate limit, taper
+LEVEL_REVISIONS = ("6.1",)                 # the loop's I term is a level in the head's own frame
 
 FLOOR_SENSOR_CAP = 85  # tekmar floor sensor cap, max_temp of the _floor entity
+
+# Mitsubishi's Fahrenheit <-> Celsius tables, as in hass-kumo 1.0.1
+# (custom_components/kumo/temperature.py). The unit works in 0.5 C steps;
+# HA shows and sends whole F through these tables, which are uneven at 64-66
+# and 69-72 F. Used by RoomModel when MITSUBISHI_TABLE is on.
+KUMO_F_TO_C = {61: 16.0, 62: 16.5, 63: 17.0, 64: 17.5, 65: 18.0, 66: 18.5, 67: 19.5, 68: 20.0,
+               69: 21.0, 70: 21.5, 71: 22.0, 72: 22.5, 73: 23.0, 74: 23.5, 75: 24.0, 76: 24.5,
+               77: 25.0, 78: 25.5, 79: 26.0, 80: 26.5}
+KUMO_C_TO_F = {16.0: 61, 16.5: 62, 17.0: 63, 17.5: 64, 18.0: 65, 18.5: 66, 19.0: 67, 19.5: 67,
+               20.0: 68, 20.5: 69, 21.0: 69, 21.5: 70, 22.0: 71, 22.5: 72, 23.0: 73, 23.5: 74,
+               24.0: 75, 24.5: 76, 25.0: 77, 25.5: 78, 26.0: 79, 26.5: 80}
+
+
+def kumo_f_to_c(fahrenheit):
+    """hass-kumo f_to_c: table, else standard conversion to the nearest 0.5 C."""
+    if int(fahrenheit) in KUMO_F_TO_C:
+        return KUMO_F_TO_C[int(fahrenheit)]
+    return math.floor((fahrenheit - 32) * 5 / 9 * 2 + 0.5) / 2
+
+
+def kumo_c_to_f(celsius):
+    """hass-kumo c_to_f: table, else standard conversion rounded."""
+    if celsius in KUMO_C_TO_F:
+        return KUMO_C_TO_F[celsius]
+    return round(celsius * 9 / 5 + 32)
 
 
 def round_like_jinja(value):
@@ -68,7 +120,7 @@ def round_like_jinja(value):
 class HeatStageController:
     """State and logic of one zone of the heat stage controller."""
 
-    def __init__(self, mode="full", tunables=None, revision="5.2"):
+    def __init__(self, mode="full", tunables=None, revision="6.1"):
         # mode "full": the controller as written
         # mode "nudge_only": no stored level; the floor minimum is built on
         #     the floor reading (floor reading + nudge, same window)
@@ -88,6 +140,9 @@ class HeatStageController:
         self.staging_integrator = 0.0
         self.learned_floor_level = 0.0  # 0 means never set
         self.heat_pump_offset = -1.5
+        self.heat_pump_trim = 0.0              # revision 6, input_number.hsc_<zone>_hp_trim
+        self.heat_pump_level = 0.0             # revision 6.1, input_number.hsc_<zone>_hp_level
+        self.heat_pump_last_change_minute = -10_000  # revision 6, input_datetime.hsc_<zone>_hp_last_change
 
         self.last_run_minute = None
         self.stage_changes = []  # (minute, from_stage, to_stage)
@@ -98,6 +153,24 @@ class HeatStageController:
         self.stage = new_stage
         self.stage_since_minute = minute
         self.staging_integrator = float(integrator_value)
+
+    # script.hsc_set_heat_pump
+    def set_heat_pump(self, minute, devices, mode, setpoint=None):
+        if self.revision not in TRIM_REVISIONS:
+            devices.set_heat_pump(minute, mode, setpoint)
+            return
+        # Revision 6: a setpoint change while the heat pump is already in heat
+        # mode waits until heat_pump_min_minutes_between_changes have passed
+        # since the last one. Turning it on (with its setpoint) is not delayed;
+        # how soon it may start again is decided by min_minutes_heat_pump_off.
+        turning_on = mode == "heat" and devices.heat_pump_mode != "heat"
+        if devices.heat_pump_mode != mode:
+            devices.set_heat_pump(minute, mode, devices.heat_pump_setpoint)
+        if mode == "heat" and setpoint != devices.heat_pump_setpoint and (
+                turning_on or minute - self.heat_pump_last_change_minute
+                >= self.tunables["heat_pump_min_minutes_between_changes"]):
+            devices.set_heat_pump(minute, mode, setpoint)
+            self.heat_pump_last_change_minute = minute
 
     def run(self, minute, devices, trigger="tick", value_before_change=None):
         """One run of the automation for this zone.
@@ -166,7 +239,10 @@ class HeatStageController:
                                        and floor_temp > floor_level - tun["floor_behind_margin"])
 
         # ---- 4. Heat pump offset (slow running average) ----
-        if heat_pump_reading_trusted:
+        # Revision 6: frozen in assist and taper, where the heat pump setpoint
+        # is built on it, so the trim is the only thing that moves the command.
+        offset_frozen = self.revision == "6" and stage in ("assist", "taper")
+        if heat_pump_reading_trusted and not offset_frozen:
             weight = min(tun["offset_learning_rate"] * minutes_since_last_run / 5, 1)
             blended = offset + weight * ((heat_pump_reading - room_temp) - offset)
             self.heat_pump_offset = round(max(-3, min(3, blended)), 2)
@@ -202,6 +278,82 @@ class HeatStageController:
                 self.staging_integrator = round(min(integrator + leak, 0), 1)
         integrator = self.staging_integrator
 
+        # ---- 6. Heat pump trim (revision 6) ----
+        # The I term of the heat pump loop, in F added to setpoint + offset.
+        # It moves only in assist: it rises while the room reads short,
+        # falls slowly while it reads at setpoint (so the heat pump backs off
+        # once the floor has caught up) and faster while it reads over.
+        # Anything 1 F or more short counts as 1 F, so a large gap
+        # (recovery's job) cannot wind it up. In taper it holds, so a failed
+        # taper resumes assist where it was.
+        if self.revision in TRIM_REVISIONS and stage == "assist":
+            if interval_error >= 1:
+                trim_rate = 1 / tun["level_rise_minutes_per_degree"]
+            elif interval_error <= -1:
+                trim_rate = -1 / tun["level_over_minutes_per_degree"]
+            else:
+                trim_rate = -1 / tun["level_settle_minutes_per_degree"]
+            if self.revision in LEVEL_REVISIONS:
+                # Revision 6.1: the level is the head setpoint itself, in the
+                # head's own frame.
+                #  - Reading untrusted (the head is on its internal sensor, a
+                #    different frame): no learning; the level tracks the head's
+                #    reading plus the tekmar gap, proportional only.
+                #  - Level far outside the window (the frame moved, e.g. the
+                #    MHK2 came back): re-anchor it the same way.
+                #  - Otherwise learn, but not past the edge of the window in the
+                #    direction it is moving (anti-windup).
+                change = trim_rate * minutes_since_last_run
+                anchor = heat_pump_reading + error
+                far_outside = (self.heat_pump_level > heat_pump_reading + tun["heat_pump_window_lead"] + 1
+                               or self.heat_pump_level < heat_pump_reading - tun["heat_pump_window_lag"] - 1)
+                at_top = self.heat_pump_level >= heat_pump_reading + tun["heat_pump_window_lead"]
+                at_bottom = self.heat_pump_level <= heat_pump_reading - tun["heat_pump_window_lag"]
+                if not heat_pump_reading_trusted or far_outside:
+                    self.heat_pump_level = float(anchor + tun["assist_start_bias"])
+                elif not (change > 0 and at_top) and not (change < 0 and at_bottom):
+                    self.heat_pump_level = round(self.heat_pump_level + change, 2)
+            else:
+                self.heat_pump_trim = round(max(tun["trim_min"], min(tun["trim_max"],
+                    self.heat_pump_trim + trim_rate * minutes_since_last_run)), 2)
+        # Revision 6, taper stage: like release, but for the heat pump. Its
+        # setpoint steps down 1 F per taper_step_minutes from where the trim
+        # put it to setpoint + offset + taper_end_trim, the first step on
+        # entry, and the last one is held for one more step.
+        if self.revision in LEVEL_REVISIONS:
+            # Revision 6.1: from the level, inside the window, down to the head's
+            # reading - taper_end_below_reading (satisfied on its own sensor)
+            taper_start = round_like_jinja(min(max(self.heat_pump_level, heat_pump_reading - tun["heat_pump_window_lag"]),
+                                               heat_pump_reading + tun["heat_pump_window_lead"]))
+            taper_end = round_like_jinja(heat_pump_reading - tun["taper_end_below_reading"])
+            # Backed off: the level is well under where the head would hold
+            # the room at setpoint, setpoint + offset. The offset keeps
+            # learning in every stage in 6.1 and only decides when to taper;
+            # it never sets a command.
+            # Or (review 1.2) the level has come down to the bottom of the
+            # window, where the anti-windup stops it: the head is asked for
+            # 2 F under its own reading and the room still holds. Without
+            # this, a head reading 0.5 F or more above setpoint + offset (or
+            # a room reading over, or a lowered setpoint) keeps the level
+            # above the offset gate and assist armed.
+            level_at_bottom = self.heat_pump_level <= heat_pump_reading - tun["heat_pump_window_lag"]
+            heat_pump_backed_off = heat_pump_reading_trusted and (
+                self.heat_pump_level - (setpoint + offset) <= tun["taper_start_backoff"]
+                or (level_at_bottom and (tun["taper_at_window_bottom"] == "always"
+                                         or (tun["taper_at_window_bottom"] == "over" and error <= -1))))
+        else:
+            taper_start = round_like_jinja(setpoint + offset + self.heat_pump_trim)
+            taper_end = round_like_jinja(setpoint + offset + tun["taper_end_trim"])
+            heat_pump_backed_off = self.heat_pump_trim <= tun["taper_start_backoff"]
+        # At least one step (review 1.1): when the level is already at the
+        # bottom of the window, taper still holds the last setpoint for one
+        # step and checks that the room holds before the heat pump goes off.
+        taper_min_steps = 1 if self.revision in LEVEL_REVISIONS else 0
+        taper_minutes_needed = tun["taper_step_minutes"] * max(taper_start - taper_end, taper_min_steps)
+        # Revision 6.1: where assist starts the level: the head's reading plus
+        # the gap the tekmar sees, i.e. the head setpoint that would close it
+        assist_level_start = heat_pump_reading + error + tun["assist_start_bias"]
+
         # Revision 5.1, release stage: where the floor minimum steps down from
         # (the level, but no higher than the top of the window), and how long
         # the steps to the bottom of the window take, the last one included
@@ -212,7 +364,7 @@ class HeatStageController:
         recovery_done = (stage == "recovery" and error <= tun["recovery_stop_error"]
                          and minutes_in_stage >= tun["min_minutes_recovery"])
         if self.revision in RELEASE_REVISIONS:
-            shortcut_stages = ("radiant_only", "boost", "assist", "release")
+            shortcut_stages = ("radiant_only", "boost", "assist", "release", "taper")
         elif self.revision == "5":
             shortcut_stages = ("radiant_only", "boost", "assist")
         else:
@@ -223,6 +375,10 @@ class HeatStageController:
             # assist too, so a setpoint step made while assist is running gets
             # recovery's full output instead of assist's small call.
             self.set_stage(minute, "recovery")
+        elif stage == "taper" and error >= 1:
+            # Revision 6: the room read short while the heat pump was being
+            # stepped down. Back to assist, keeping the trim where it is.
+            self.set_stage(minute, "assist")
         elif stage == "release" and error >= 1:
             # Revision 5.1: the room read short with the floor support stepped
             # down, so the tekmar cannot hold it alone. Back to boost; the
@@ -238,6 +394,10 @@ class HeatStageController:
             # level is stale, so start it from the floor reading.
             if floor_minimum_now <= 0 and self.mode == "full":
                 self.learned_floor_level = float(floor_temp)
+            # Revision 6: assist starts the trim afresh
+            self.heat_pump_trim = float(tun["assist_start_bias"])
+            if self.revision in LEVEL_REVISIONS:
+                self.heat_pump_level = float(assist_level_start)
             self.set_stage(minute, "assist")
         elif recovery_done and floor_minimum_now > 0:
             # Revision 4.1
@@ -247,8 +407,26 @@ class HeatStageController:
             self.set_stage(minute, "radiant_only")
         elif (stage == "boost" and error >= 1
               and integrator >= tun["assist_start_degree_minutes"] and heat_pump_can_start):
+            self.heat_pump_trim = float(tun["assist_start_bias"])
+            if self.revision in LEVEL_REVISIONS:
+                self.heat_pump_level = float(assist_level_start)
             self.set_stage(minute, "assist")
-        elif (stage == "assist" and error < 1
+        elif (stage == "assist" and error < 1 and self.revision in TRIM_REVISIONS
+              and minutes_since_last_short >= tun["assist_hold_minutes"]
+              and heat_pump_backed_off):
+            # Revision 6: the room has held and the trim has backed the heat
+            # pump off by itself; step it down in taper instead of switching
+            # it off. In real cold the trim stays above taper_start_backoff, so
+            # assist holds and the heat pump keeps modulating.
+            self.set_stage(minute, "taper")
+        elif stage == "taper" and minutes_in_stage >= taper_minutes_needed:
+            # Revision 6: the heat pump has been stepped down to its last
+            # setpoint and the room held for one more step. Hand back to
+            # boost, as assist did up to 5.2.
+            if self.mode == "full":
+                self.learned_floor_level = float(max(self.learned_floor_level, floor_temp))
+            self.set_stage(minute, "boost", tun["assist_carry_degree_minutes"])
+        elif (stage == "assist" and error < 1 and self.revision not in TRIM_REVISIONS
               and minutes_since_last_short >= tun["assist_hold_minutes"]):
             if self.revision in LADDER_REVISIONS and self.mode == "full":
                 # The floor rose while the heat pump ran: start boost with the
@@ -283,9 +461,17 @@ class HeatStageController:
             floor_level = floor_temp
         else:
             floor_level = self.learned_floor_level if self.learned_floor_level > 0 else floor_temp
+        # Revision 6: the trim (6.1: the level) may have just been set by a stage change
+        if self.revision in LEVEL_REVISIONS:
+            taper_start = round_like_jinja(min(max(self.heat_pump_level, heat_pump_reading - tun["heat_pump_window_lag"]),
+                                               heat_pump_reading + tun["heat_pump_window_lead"]))
+            taper_end = round_like_jinja(heat_pump_reading - tun["taper_end_below_reading"])
+        else:
+            taper_start = round_like_jinja(setpoint + offset + self.heat_pump_trim)
+            taper_end = round_like_jinja(setpoint + offset + tun["taper_end_trim"])
 
         # 8a. Floor minimum
-        if stage == "assist" and self.revision in LADDER_REVISIONS and error > -1:
+        if stage in ("assist", "taper") and self.revision in LADDER_REVISIONS and error > -1:
             # Revision 5: the radiant is behind while the heat pump assists,
             # so push it: top of the window unless the room reads over.
             # (Revisions 5 and 5.1 held the top of the window, floor + 1 with
@@ -317,9 +503,40 @@ class HeatStageController:
             devices.floor_minimum = round_like_jinja(wanted)
 
         # 8b. Heat pump
-        if stage == "recovery":
-            devices.set_heat_pump(minute, "heat",
-                                  round_like_jinja(setpoint - tun["recovery_stop_error"] + offset))
+        if stage == "recovery" and self.revision in LEVEL_REVISIONS:
+            # Revision 6.1: in the head's own frame: its reading plus the gap
+            # the tekmar sees, at least reading + recovery_min_lead while the
+            # room reads short; once it reads at or over setpoint, just the
+            # gap, so the head is satisfied on its own sensor (review 1.4)
+            lead = max(error, tun["recovery_min_lead"]) if error >= 1 else error
+            self.set_heat_pump(minute, devices, "heat", round_like_jinja(heat_pump_reading + lead))
+        elif stage == "recovery":
+            self.set_heat_pump(minute, devices, "heat",
+                               round_like_jinja(setpoint - tun["recovery_stop_error"] + offset))
+        elif stage == "assist" and self.revision in LEVEL_REVISIONS:
+            # Revision 6.1: level (I) + an asymmetric nudge (P): +0.5 F while
+            # the room reads short, -2 F while it reads over, inside a window
+            # around the head's own reading. The large over-side step stops
+            # the overshoot after a sag without the level having to learn a
+            # transient.
+            nudge = (tun["heat_pump_proportional_step"] if error >= 1
+                     else -tun["heat_pump_over_step"] if error <= -1 else 0)
+            command = round_like_jinja(
+                min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["heat_pump_window_lag"]),
+                    heat_pump_reading + tun["heat_pump_window_lead"]))
+            self.set_heat_pump(minute, devices, "heat", command)
+        elif stage == "assist" and self.revision in TRIM_REVISIONS:
+            # Revision 6: setpoint + learned offset + trim (I), + or - a
+            # nudge while the room reads short or over (P). The script makes
+            # every change wait out the minimum time since the last one.
+            nudge = (tun["heat_pump_proportional_step"] if error >= 1
+                     else -tun["heat_pump_proportional_step"] if error <= -1 else 0)
+            self.set_heat_pump(minute, devices, "heat",
+                               round_like_jinja(setpoint + offset + self.heat_pump_trim + nudge))
+        elif stage == "taper":
+            # Revision 6: step down from where the trim put it
+            steps_taken = int((minute - self.stage_since_minute) / tun["taper_step_minutes"]) + 1
+            self.set_heat_pump(minute, devices, "heat", max(taper_start - steps_taken, taper_end))
         elif stage == "assist" and error >= 1:
             devices.set_heat_pump(minute, "heat", round_like_jinja(
                 heat_pump_reading + tun["assist_call_delta"] if heat_pump_reading_trusted
@@ -332,10 +549,13 @@ class HeatStageController:
             freeze_threshold = (tun["freeze_protect_outdoor_temp"]
                                 + (2 if devices.heat_pump_mode == "heat" else 0))
             if outdoor_24h < freeze_threshold:
-                devices.set_heat_pump(minute, "heat",
-                                      round_like_jinja(setpoint - tun["rest_droop"] + offset))
+                # Revision 6.1: no offset, so a constant room setpoint gives the
+                # resting heat pump a constant setpoint
+                rest_offset = 0 if self.revision in LEVEL_REVISIONS else offset
+                self.set_heat_pump(minute, devices, "heat",
+                                   round_like_jinja(setpoint - tun["rest_droop"] + rest_offset))
             else:
-                devices.set_heat_pump(minute, "off")
+                self.set_heat_pump(minute, devices, "off")
 
 
 class RoomModel:
@@ -358,6 +578,20 @@ class RoomModel:
     HEAT_PUMP_FULL_OUTPUT = 45.0   # about 1.2 x the loss at 30 F outdoors
     HEAT_PUMP_SENSOR_OFFSET = -1.5 # the MHK2 reads this much below the tekmar
     TEKMAR_CYCLE_MINUTES = 14
+    # The head's own thermostat. Not observable (the Kumo entity's heating /
+    # idle status is derived from the setpoint, not reported by the unit), so
+    # these are guesses; run_sweeps varies them.
+    HEAT_PUMP_START_ERROR = 0.5    # starts this far below its setpoint
+    HEAT_PUMP_STOP_ERROR = -1.0    # stops this far above it
+    HEAT_PUMP_INTEGRAL = 0.02      # how fast the inverter adjusts its output
+    # Optional realism (all off by default, so earlier results are unchanged):
+    MITSUBISHI_TABLE = False       # readings and setpoints through hass-kumo's F/C tables, 0.5 C steps
+    HEATING_SENSOR_SHIFT = 0.0     # F added to the MHK2's offset at full heat pump output (negative:
+                                   # it reads relatively colder while the head heats), lagged
+    SENSOR_SHIFT_MINUTES = 20      # time constant of that shift
+    DROPOUTS = ()                  # (start, end) minutes when the MHK2 link is down and the head
+                                   # controls on, and reports, its internal sensor
+    DROPOUT_BIAS = 5.0             # internal sensor reads this much above the room
 
     # tekmar floor loop duty against (floor minimum - floor temperature),
     # from the observations in the design doc, section 7
@@ -377,6 +611,10 @@ class RoomModel:
         self.room_sensor_noise = 0.0
         self.heat_pump_sensor_noise = 0.0
         self.duty = 0.0
+        self.heat_pump_setpoint_changes = 0  # writes while in heat mode, and turn-ons
+        self.sensor_shift = 0.0
+        self.current_minute = -10_000
+        self.heat_pump_compressor_starts = 0  # modeled only
 
         # What the controller reads and writes
         self.setpoint = 68
@@ -393,6 +631,8 @@ class RoomModel:
             self.heat_pump_mode = mode
             self.heat_pump_mode_changed_minute = minute
         if mode == "heat":
+            if setpoint != self.heat_pump_setpoint:
+                self.heat_pump_setpoint_changes += 1
             self.heat_pump_setpoint = setpoint
 
     @property
@@ -405,9 +645,30 @@ class RoomModel:
         return round_like_jinja(self.floor_temp)
 
     @property
+    def in_dropout(self):
+        return any(start <= self.current_minute < end for start, end in self.DROPOUTS)
+
+    @property
+    def heat_pump_sensor(self):
+        """What the head controls on, in F: the MHK2, or its internal sensor during a dropout."""
+        if self.in_dropout:
+            return self.room_temp + self.DROPOUT_BIAS + self.heat_pump_sensor_noise
+        return self.room_temp + self.HEAT_PUMP_SENSOR_OFFSET + self.heat_pump_sensor_noise + self.sensor_shift
+
+    @property
     def heat_pump_reading(self):
-        """MHK2 reading, whole degrees."""
-        return round_like_jinja(self.room_temp + self.HEAT_PUMP_SENSOR_OFFSET + self.heat_pump_sensor_noise)
+        """The head's reading as HA shows it, whole degrees F."""
+        if self.MITSUBISHI_TABLE:
+            celsius = math.floor((self.heat_pump_sensor - 32) * 5 / 9 * 2 + 0.5) / 2
+            return kumo_c_to_f(celsius)
+        return round_like_jinja(self.heat_pump_sensor)
+
+    @property
+    def heat_pump_target_f(self):
+        """The head's real target in F for the setpoint HA sent."""
+        if self.MITSUBISHI_TABLE:
+            return kumo_f_to_c(self.heat_pump_setpoint) * 9 / 5 + 32
+        return self.heat_pump_setpoint
 
     def supply_temperature(self, outdoor):
         """Navien outdoor reset plus boost, limited by the mixing valve."""
@@ -429,6 +690,7 @@ class RoomModel:
 
     def step(self, minute, outdoor, gains):
         """Advance one minute."""
+        self.current_minute = minute
         # Slowly wandering sensor noise, a tenth of a degree or so
         self.room_sensor_noise = 0.9 * self.room_sensor_noise + self.random.gauss(0, 0.04)
         self.heat_pump_sensor_noise = 0.9 * self.heat_pump_sensor_noise + self.random.gauss(0, 0.04)
@@ -457,15 +719,16 @@ class RoomModel:
         # Heat pump on its own thermostat: starts 0.5 F below its setpoint,
         # stops 1 F above, inverter modulation with a slow integral
         if self.heat_pump_mode == "heat":
-            heat_pump_error = self.heat_pump_setpoint - (
-                self.room_temp + self.HEAT_PUMP_SENSOR_OFFSET + self.heat_pump_sensor_noise)
-            if not self.heat_pump_running and heat_pump_error >= 0.5:
+            heat_pump_error = self.heat_pump_target_f - self.heat_pump_sensor
+            if not self.heat_pump_running and heat_pump_error >= self.HEAT_PUMP_START_ERROR:
                 self.heat_pump_running = True
+                self.heat_pump_compressor_starts += 1
                 self.heat_pump_modulation = 0.6
-            elif self.heat_pump_running and heat_pump_error <= -1.0:
+            elif self.heat_pump_running and heat_pump_error <= self.HEAT_PUMP_STOP_ERROR:
                 self.heat_pump_running = False
             if self.heat_pump_running:
-                self.heat_pump_modulation = max(0.25, min(1.0, self.heat_pump_modulation + 0.02 * heat_pump_error))
+                self.heat_pump_modulation = max(0.25, min(1.0, self.heat_pump_modulation
+                                                          + self.HEAT_PUMP_INTEGRAL * heat_pump_error))
                 fraction = max(0.25, min(1.0, self.heat_pump_modulation + 0.3 * heat_pump_error))
                 heat_pump_target = self.HEAT_PUMP_FULL_OUTPUT * fraction
             else:
@@ -474,6 +737,8 @@ class RoomModel:
             self.heat_pump_running = False
             heat_pump_target = 0.0
         self.heat_pump_heat += (heat_pump_target - self.heat_pump_heat) * (1 - math.exp(-1 / 4))
+        shift_target = self.HEATING_SENSOR_SHIFT * self.heat_pump_heat / self.HEAT_PUMP_FULL_OUTPUT
+        self.sensor_shift += (shift_target - self.sensor_shift) * (1 - math.exp(-1 / self.SENSOR_SHIFT_MINUTES))
 
         hours = 1 / 60
         floor_change = (self.floor_heat - self.FLOOR_TO_ROOM * (self.floor_temp - self.room_temp)) / self.FLOOR_CAPACITY
@@ -485,14 +750,17 @@ class RoomModel:
 
 
 def simulate(schedule, minutes, mode="full", warmup_minutes=36 * 60, initial=(68, 80),
-             seed=1, tunables=None, revision="5.2"):
+             seed=1, tunables=None, revision="6.1", heat_pump_model=None):
     """Run the controller against the room model.
 
     schedule(minute) returns dict(outdoor=..., setpoint=..., gains=...) and is
     called for minute = -warmup_minutes ... minutes - 1.
+    heat_pump_model: optional overrides of RoomModel's HEAT_PUMP_* constants.
     Returns (rows, stage_changes) for minute >= 0, one row per minute.
     """
     room = RoomModel(*initial, seed=seed)
+    for name, value in (heat_pump_model or {}).items():
+        setattr(room, name, value)
     controller = HeatStageController(mode, tunables, revision)
     outdoor_history = []
     rows = []
@@ -541,6 +809,13 @@ def simulate(schedule, minutes, mode="full", warmup_minutes=36 * 60, initial=(68
                 heat_pump_output_pct=round(room.heat_pump_heat / room.HEAT_PUMP_FULL_OUTPUT * 100),
                 heat_pump_mode=room.heat_pump_mode,
                 heat_pump_setpoint=room.heat_pump_setpoint,
+                heat_pump_reading=room.heat_pump_reading,
+                heat_pump_running=1 if room.heat_pump_running else 0,
+                heat_pump_trim=controller.heat_pump_trim,
+                heat_pump_level=controller.heat_pump_level,
+                heat_pump_sensor=round(room.heat_pump_sensor, 2),
+                heat_pump_in_dropout=1 if room.in_dropout else 0,
+                heat_pump_setpoint_changes=room.heat_pump_setpoint_changes,
                 tekmar_calling=1 if room.calling else 0,
                 heat_pump_offset=controller.heat_pump_offset,
             ))
