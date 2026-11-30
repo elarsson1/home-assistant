@@ -3,10 +3,10 @@
 Two parts:
 
 * HeatStageController: a line-by-line port of steps 3 to 8 of the controller
-  automation, revision 6, with the Living Room tunables. revision="5.2",
-  "5.1", "5" and "4.1" run earlier logic, for comparison; revision="6.1"
-  runs a candidate not yet in the package (the heat pump's I term as a level
-  in the head's own frame, commands relative to the head's reading).
+  automation, revision 6.1, with the Living Room tunables. revision="5.2",
+  "5.1", "5" and "4.1" run earlier logic, for comparison; revision="6" runs
+  a candidate that was simulated but never deployed (the heat pump setpoint
+  built on the learned offset plus a trim).
 
 * RoomModel: a simplified two-node model of the Living Room (floor and room
   air) plus the tekmar 561, the boiler supply and the heat pump. It is tuned
@@ -19,7 +19,7 @@ minute. Temperatures are in degrees F, time in minutes.
 import math
 import random
 
-# Living Room tunables, as at the top of the controller automation (revision 6).
+# Living Room tunables, as at the top of the controller automation (revision 6.1).
 DEFAULT_TUNABLES = dict(
     freeze_protect_outdoor_temp=20,
     rest_droop=3,

@@ -6,12 +6,12 @@ Runs the heat stage controller from [`packages/heat_stage_controller.yaml`](../.
 
 | File | What it holds |
 | --- | --- |
-| `simulator.py` | `HeatStageController` (steps 3 to 8 of the automation, revision 6, ported line by line; `revision="5.2"`, `"5.1"`, `"5"` and `"4.1"` run earlier logic), `RoomModel` (floor, room, tekmar 561, boiler supply, heat pump) and `simulate()` |
-| `scenarios.py` | The ten scenarios in the doc (weather, setpoint schedule, internal gains), `this_week` (the forecast for the week of 2026-11-30), the four winter scenarios of revision 6 (`WINTER_SCENARIOS`) and `steady()` for constant conditions |
+| `simulator.py` | `HeatStageController` (steps 3 to 8 of the automation, revision 6.1, ported line by line; `revision="5.2"`, `"5.1"`, `"5"` and `"4.1"` run earlier logic, and `"6"` a simulated candidate that was never deployed), `RoomModel` (floor, room, tekmar 561, boiler supply, heat pump) and `simulate()` |
+| `scenarios.py` | The ten scenarios in the doc (weather, setpoint schedule, internal gains), `this_week` (the forecast for the week of 2026-11-30), the four winter scenarios (`WINTER_SCENARIOS`) and `steady()` for constant conditions |
 | `make_report.py` | Runs scenarios 1 to 10, writes the doc's charts to `docs/images/heat_stage_controller/` and per-minute CSVs to `output/`, and prints the tables quoted in the doc, including each revision against the one before, from 4.1 to 5.2. It runs revision 5.2, which those charts describe. |
-| `heat_pump_eval.py` | Revision 5.2 against 6 for every scenario and a steady sweep, leading with what the controller sends the heat pump (setpoint changes, reversals, turn-ons), under four guesses at the head's own thermostat |
-| `winter_report.py` | The four winter scenarios of revision 6: stage timelines, steady-state numbers and the `rev6_*.png` charts |
-| `realism_eval.py` | Revisions 5.2, 6 and 6.1 against a more realistic head: hass-kumo's °F/°C tables, a sensor offset that shifts while the head heats, and MHK2 dropouts. Revision 6.1 exists only in the simulator so far |
+| `heat_pump_eval.py` | Revision 5.2 against 6.1 for every scenario and a steady sweep, leading with what the controller sends the heat pump (setpoint changes, reversals, turn-ons), under four guesses at the head's own thermostat |
+| `winter_report.py` | The four winter scenarios, 5.2 against 6.1 with the realistic head (`--ideal` for the plain one): stage timelines, steady-state numbers and the `rev61_*.png` charts |
+| `realism_eval.py` | Revisions 5.2, 6.1 and the never-deployed 6 against a more realistic head: hass-kumo's °F/°C tables, a sensor offset that shifts while the head heats, and MHK2 dropouts |
 | `ha_runtime_test.py` | Runs the package itself in a real Home Assistant with stand-in entities and checks stage changes, setpoints and the rate limit. Needs a Home Assistant install in its own venv (Python 3.14 for current releases); see the file's docstring |
 | `control_structure.html`, `stage_machine.html` | Sources of the two diagrams in `docs/images/heat_stage_controller/`. Edit one, then take a 2× screenshot at its page size (1000 × 630 and 1120 × 690), for example `google-chrome --headless=new --force-device-scale-factor=2 --window-size=1120,690 --screenshot=stage_machine.png stage_machine.html` |
 
@@ -37,7 +37,7 @@ cold_front = SCENARIOS[0]
 rows, stage_changes = simulate(
     cold_front.schedule, cold_front.minutes,
     tunables={"assist_start_degree_minutes": 45},   # any key in DEFAULT_TUNABLES
-    revision="6",                                    # or "5.2", "5.1", "5", "4.1"
+    revision="6.1",                                  # or "5.2", "5.1", "5", "4.1" ("6": never deployed)
 )
 for minute, old, new in stage_changes:
     print(cold_front.clock(minute), old, "->", new)

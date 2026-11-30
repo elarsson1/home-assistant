@@ -24,7 +24,7 @@
     </marker>
   </defs>
 
-  <text class="title" x="20" y="32">Revision 6: the heat pump runs on its own PI loop in assist, and taper steps it down before boost takes over</text>
+  <text class="title" x="20" y="32">Revision 6.1: the heat pump runs on its own PI loop in its own frame, and taper steps it down before boost takes over</text>
 
   <!-- ===== lines and arrows first, labels (with halos) on top ===== -->
 
@@ -72,8 +72,8 @@
     <rect x="20" y="130" width="180" height="100" rx="10" fill="#ffffff" stroke="#c9c8c2" stroke-width="2"/>
     <text class="box-title" x="36" y="156" fill="#1f1f1f">radiant only</text>
     <text class="box-text" x="36" y="178">floor minimum: 0</text>
-    <text class="box-text" x="36" y="196">heat pump: off, or resting</text>
-    <text class="box-text" x="36" y="214">3 °F below in freeze risk</text>
+    <text class="box-text" x="36" y="196">heat pump: off, or rests</text>
+    <text class="box-text" x="36" y="214">at setpoint − 3 °F if cold</text>
   </g>
   <g>
     <rect x="245" y="130" width="180" height="100" rx="10" fill="#f3edfb" stroke="#9b6bd3" stroke-width="2"/>
@@ -94,26 +94,26 @@
     <text class="box-title" x="711" y="156" fill="#1f1f1f">taper</text>
     <text class="box-text" x="711" y="178">floor min: floor + 1 °F</text>
     <text class="box-text" x="711" y="196">heat pump: −1 °F per 15</text>
-    <text class="box-text" x="711" y="214">min, to trim −2.5 °F</text>
+    <text class="box-text" x="711" y="214">min, to its reading − 2</text>
   </g>
   <g>
     <rect x="920" y="130" width="180" height="100" rx="10" fill="#fdece4" stroke="#e8743b" stroke-width="2"/>
     <text class="box-title" x="936" y="156" fill="#1f1f1f">assist</text>
     <text class="box-text" x="936" y="178">floor min: floor + 1 °F</text>
-    <text class="box-text" x="936" y="196">heat pump: setpoint +</text>
-    <text class="box-text" x="936" y="214">offset + trim ± 0.5 °F</text>
+    <text class="box-text" x="936" y="196">heat pump: level ± 0.5,</text>
+    <text class="box-text" x="936" y="214">within its reading ± 2 °F</text>
   </g>
   <g>
     <rect x="600" y="450" width="180" height="100" rx="10" fill="#e3f5ee" stroke="#1fa67a" stroke-width="2"/>
     <text class="box-title" x="616" y="476" fill="#1f1f1f">recovery</text>
     <text class="box-text" x="616" y="498">floor minimum: untouched</text>
-    <text class="box-text" x="616" y="516">heat pump: full output</text>
-    <text class="box-text" x="616" y="534">to setpoint − 1 °F</text>
+    <text class="box-text" x="616" y="516">heat pump: its reading</text>
+    <text class="box-text" x="616" y="534">+ the gap (at least + 2)</text>
   </g>
 
   <!-- ===== labels ===== -->
   <text class="label halo" x="325" y="78" text-anchor="middle">integrator +30</text>
-  <text class="label halo" x="805" y="78" text-anchor="middle">short and integrator +60; trim starts at 0</text>
+  <text class="label halo" x="805" y="78" text-anchor="middle">short and integrator +60; level seeded</text>
 
   <text class="label halo" x="222" y="250" text-anchor="middle">held 30 min at</text>
   <text class="label halo" x="222" y="266" text-anchor="middle">floor − 2, or reads over</text>
@@ -127,10 +127,10 @@
   <text class="label halo" x="672" y="282" text-anchor="middle">integrator +30,</text>
   <text class="label halo" x="672" y="298" text-anchor="middle">level raised to floor</text>
 
-  <text class="label halo" x="897" y="106" text-anchor="middle">20 min not short and</text>
-  <text class="label halo" x="897" y="122" text-anchor="middle">trim ≤ −1.5 °F</text>
+  <text class="label halo" x="897" y="106" text-anchor="middle">20 min not short, level</text>
+  <text class="label halo" x="897" y="122" text-anchor="middle">1.5 °F under set + offset</text>
   <text class="label halo" x="897" y="250" text-anchor="middle">reads short;</text>
-  <text class="label halo" x="897" y="266" text-anchor="middle">trim kept</text>
+  <text class="label halo" x="897" y="266" text-anchor="middle">level kept</text>
 
   <text class="label halo" x="146" y="340">3 h not short, and room reads over</text>
   <text class="label halo" x="146" y="356">or floor above the level: nothing to test</text>
@@ -138,12 +138,12 @@
   <text class="label halo" x="676" y="424" text-anchor="end">2 °F short, from any stage</text>
 
   <text class="label halo" x="1062" y="440" text-anchor="end">within 1 °F after 15 min;</text>
-  <text class="label halo" x="1062" y="456" text-anchor="end">trim starts at 0</text>
+  <text class="label halo" x="1062" y="456" text-anchor="end">level seeded</text>
 
   <!-- notes -->
   <text class="note" x="20" y="598">Up: one step at a time on shortfall, or the 2 °F shortcut to recovery from any stage.</text>
   <text class="note" x="20" y="620">Down: one step at a time, recovery → assist → taper → boost → release → radiant only. Boost skips release only when there is nothing to test.</text>
-  <text class="note" x="20" y="642">Assist tapers only once its trim has backed the heat pump off; in real cold it stays in assist and the heat pump keeps modulating.</text>
+  <text class="note" x="20" y="642">Heat pump commands are placed relative to its own reading; assist tapers only once its level has backed the heat pump off, so in real cold it stays in assist.</text>
   <text class="note" x="20" y="664">Every stage change resets the staging integrator to 0, except taper → boost (+30). While the heat pump heats, its setpoint changes at most once per 10 minutes.</text>
 </svg>
 </body>

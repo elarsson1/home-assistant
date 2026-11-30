@@ -1,14 +1,14 @@
 # Heat stage controller: design
 
-Status: active since 2026-11-26 and being tested in live operation for performance and tuning. This document describes revision 6 of the control logic (2026-11-30). Revision 5 (2026-11-27) made the stages an escalation ladder: recovery always hands off to assist, the floor minimum is held a degree above the floor during assist, and the freeze rest is 3 F below setpoint below a 20 F outdoor average. Revision 5.1 adds a `release` stage between `boost` and `radiant_only`, which steps the floor support down to find out whether the tekmar can hold the room on its own. Revision 5.2 lets boost push the floor to 2 F above its reading, where the tekmar calls continuously, when the learned level and the nudge ask for it. Revision 6 stops assist switching the heat pump between a call and satisfied on every flicker of the tekmar reading: the heat pump gets a slow PI loop of its own, its setpoint changes at most once every 10 minutes, and a new `taper` stage steps it down before it is switched off. All four come from simulation (section 12). Thresholds and timings are starting values and are expected to change.
+Status: active since 2026-11-26 and being tested in live operation for performance and tuning. This document describes revision 6.1 of the control logic (2026-11-30). Revision 5 (2026-11-27) made the stages an escalation ladder: recovery always hands off to assist, the floor minimum is held a degree above the floor during assist, and the freeze rest is 3 F below setpoint below a 20 F outdoor average. Revision 5.1 adds a `release` stage between `boost` and `radiant_only`, which steps the floor support down to find out whether the tekmar can hold the room on its own. Revision 5.2 lets boost push the floor to 2 F above its reading, where the tekmar calls continuously, when the learned level and the nudge ask for it. Revision 6.1 stops assist switching the heat pump between a call and satisfied on every flicker of the tekmar reading: the heat pump gets a slow PI loop of its own, in its own sensor's frame, its setpoint changes at most once every 10 minutes, and a new `taper` stage steps it down before it is switched off. (A revision 6 built on the learned offset was simulated and never deployed; section 12.) All four come from simulation. Thresholds and timings are starting values and are expected to change.
 
-Simulated scenarios that walk through each stage and transition, and the simulator behind them, are in [heat_stage_controller_scenarios.md](heat_stage_controller_scenarios.md). A review guide for revision 6 (new logic, before and after, helpers, new code) is in [heat_stage_controller_v6_handoff.md](heat_stage_controller_v6_handoff.md).
+Simulated scenarios that walk through each stage and transition, and the simulator behind them, are in [heat_stage_controller_scenarios.md](heat_stage_controller_scenarios.md). A review guide for revision 6.1 against 5.2 (new logic, before and after, helpers, new code) is in [heat_stage_controller_v6_1_handoff.md](heat_stage_controller_v6_1_handoff.md).
 
 ## Summary
 
 This is a supervisory staging controller: a small state machine that sits above the two thermostats and decides which heat source should be working, using accumulated error to move between stages.
 
-The tekmar and the heat pump each keep running their own control loops. A supervisor in Home Assistant watches room temperature against the tekmar's setpoint and tracks how far and how long the room has been off target, in degree-minutes. A persistent shortfall starts an outer PI loop on room temperature whose output is the tekmar's floor minimum, with the tekmar's own floor control as the inner loop. If the room stays short while the floor loop is working, the shortfall keeps accumulating and the heat pump is armed (sooner when the floor loop has nothing more to offer). It then runs on a slow PI loop of its own: its setpoint is the room setpoint plus the learned sensor offset plus a trim that rises while the room reads short and falls while it does not, changed at most once every 10 minutes so the inverter can settle and modulate. A large gap skips straight to the heat pump for a fast recovery, which then hands off to the same assist behavior. Coming down is one step at a time: assist, then a taper stage that steps the heat pump down before switching it off, then boost, then a release stage that steps the floor support down to find out whether the tekmar can hold the room on its own, and only then radiant only.
+The tekmar and the heat pump each keep running their own control loops. A supervisor in Home Assistant watches room temperature against the tekmar's setpoint and tracks how far and how long the room has been off target, in degree-minutes. A persistent shortfall starts an outer PI loop on room temperature whose output is the tekmar's floor minimum, with the tekmar's own floor control as the inner loop. If the room stays short while the floor loop is working, the shortfall keeps accumulating and the heat pump is armed (sooner when the floor loop has nothing more to offer). It then runs on a slow PI loop of its own, in its own sensor's frame: a learned level, the heat pump setpoint that holds the room, rises while the room reads short and falls while it does not, and the setpoint is kept within 2 F of the head's own reading and changed at most once every 10 minutes, so the inverter can settle and modulate. A large gap skips straight to the heat pump for a fast recovery, which then hands off to the same assist behavior. Coming down is one step at a time: assist, then a taper stage that steps the heat pump down before switching it off, then boost, then a release stage that steps the floor support down to find out whether the tekmar can hold the room on its own, and only then radiant only.
 
 It combines three standard control ideas:
 
@@ -76,7 +76,7 @@ Source: tekmar WiFi Thermostat 561 Installation, Operation and Maintenance manua
 2. **Two outputs per zone.** The tekmar floor minimum, and the heat pump's mode and setpoint.
 3. **Feedback, not a heat-loss model.** Decisions come from measured room temperature against setpoint. The only weather input is the freeze-protection threshold.
 4. **Radiant first.** A persistent shortfall first pushes the radiant harder (boost). The floor level learned there is kept and adjusted slowly, so the radiant goes on carrying the base load. The heat pump comes in only if that is not enough (assist), or for a large gap (recovery, which always hands off to assist). While the heat pump assists, the radiant is pushed as hard as the window allows.
-5. **Sane settings at all times.** The heat pump is only ever set within a few degrees of the room setpoint (in its own sensor's terms, through the learned offset), and while it heats its setpoint changes at most once every 10 minutes. No extreme setpoints are used as switches.
+5. **Sane settings at all times.** The heat pump is only ever set within a few degrees of its own reading (in assist and taper, within 2 F), or a few degrees under the room setpoint when resting, and while it heats its setpoint changes at most once every 10 minutes. No extreme setpoints are used as switches.
 6. **State lives in helpers.** Every run recomputes from helpers and live readings, so a restart resumes where it left off.
 
 ## 4. Entities
@@ -103,9 +103,9 @@ Only `hvac_action` on the main radiant climate entity (`climate.<zone>_radiant`)
 |---|---|---|---|
 | `radiant_only` | Off, or resting at setpoint - 3 F in freeze-risk weather | Always 0 (disabled) | The tekmar runs on its own air control. |
 | `boost` | Off, or resting as above | Set by the floor loop (section 7) | The outer PI loop is active. This is a long-lived state and is expected to be the normal winter state for the Living Room. |
-| `assist` | Heat, on its own PI loop: setpoint + offset + trim, ± 0.5 F while the room reads short or over (section 8) | Floor reading + 1 F (`assist_floor_lead`) unless the room reads over; the learned level is frozen | The radiant is not holding the room. |
-| `taper` | Heat, stepped down 1 F every 15 minutes to setpoint + offset − 2.5 F (section 8) | As in assist | Assist has held the room for 20 minutes and its trim has backed the heat pump off. Finding out whether the room holds without it. |
-| `recovery` | Heat, at setpoint - 1 F | Left exactly as it is | Large gap. The heat pump closes most of it at full output, then hands off to assist. |
+| `assist` | Heat, on its own PI loop: a learned level ± 0.5 F, within 2 F of its own reading (section 8) | Floor reading + 1 F (`assist_floor_lead`) unless the room reads over; the learned level is frozen | The radiant is not holding the room. |
+| `taper` | Heat, stepped down 1 F every 15 minutes to 2 F under its own reading (section 8) | As in assist | Assist has held the room for 20 minutes and its level has backed the heat pump off. Finding out whether the room holds without it. |
+| `recovery` | Heat, at its own reading + the gap the tekmar sees (at least 2 F) | Left exactly as it is | Large gap. The heat pump closes most of it at full output, then hands off to assist. |
 | `release` | Off, or resting as in `radiant_only` | Steps down 1 F every 30 minutes, from where boost held it to the floor reading - 2 F (section 7) | Boost has been quiet for 3 hours. Finding out whether the tekmar can hold the room without the floor support. |
 
 Each stage means one thing. In particular, `radiant_only` never carries a floor minimum; whenever a floor minimum is in use, the stage is `boost`, `release`, `assist` or `taper`.
@@ -116,11 +116,11 @@ Each stage means one thing. In particular, `radiant_only` never carries a floor 
 |---|---|---|
 | `radiant_only` | `boost` | Staging integrator at or above +30. The learned floor level starts at the current floor reading. |
 | `radiant_only`, `release`, `boost`, `assist` or `taper` | `recovery` | Room 2 F or more below setpoint, and the heat pump may start |
-| `recovery` | `assist` | Room within 1 F of setpoint, and at least 15 minutes in recovery. If no floor minimum was in use (recovery came from `radiant_only`), the learned level starts at the floor reading. The heat pump trim starts at 0. |
-| `boost` | `assist` | Room reads short, staging integrator at or above +60, and the heat pump may start. The heat pump trim starts at 0. |
-| `assist` | `taper` | Room not short, 20 minutes since it last read short, and the heat pump trim at or below −1.5 F (`taper_start_trim`) |
-| `taper` | `assist` | Room reads short. The trim is kept. |
-| `taper` | `boost` | The heat pump setpoint has stepped down to setpoint + offset − 2.5 F and the room held for one more step (15 minutes). The heat pump is turned off, the staging integrator restarts at +30, and the learned level is raised to the floor reading if it is below it. |
+| `recovery` | `assist` | Room within 1 F of setpoint, and at least 15 minutes in recovery. If no floor minimum was in use (recovery came from `radiant_only`), the learned level starts at the floor reading. The heat pump level starts at the head's reading + the gap − 0.5 F. |
+| `boost` | `assist` | Room reads short, staging integrator at or above +60, and the heat pump may start. The heat pump level starts at the head's reading + the gap − 0.5 F. |
+| `assist` | `taper` | Room not short, 20 minutes since it last read short, the head's reading trusted, and the heat pump level 1.5 F or more under setpoint + offset (`taper_start_backoff`) |
+| `taper` | `assist` | Room reads short. The level is kept. |
+| `taper` | `boost` | The heat pump setpoint has stepped down to 2 F under its own reading and the room held for one more step (15 minutes). The heat pump is turned off, the staging integrator restarts at +30, and the learned level is raised to the floor reading if it is below it. |
 | `boost` | `radiant_only` | Room has not read short for 3 hours, and boost is plainly not holding the floor up: the room reads over, or the floor reading is above the learned level |
 | `boost` | `release` | Room has not read short for 3 hours (otherwise) |
 | `release` | `boost` | Room reads short. The learned level is unchanged and the staging integrator restarts at 0. |
@@ -147,7 +147,7 @@ Which error applied depends on what triggered the run:
 | This zone's setpoint changed | The setpoint from before the change, minus the reading |
 | 5-minute tick, start-up, or the other zone | The current error (nothing changed here since the last run) |
 
-This is what makes a reading that flickers between two values count by how long each one lasted. The heat pump trim (section 8) uses the same interval error. The automation runs in queued mode so that every change gets its own run. Everything else (stage changes, the floor minimum, the heat pump) acts on the current error.
+This is what makes a reading that flickers between two values count by how long each one lasted. The heat pump level (section 8) uses the same interval error. The automation runs in queued mode so that every change gets its own run. Everything else (stage changes, the floor minimum, the heat pump) acts on the current error.
 
 It feeds two accumulators, which need different memory:
 
@@ -259,56 +259,54 @@ No derivative term is used yet. It would need a sub-degree room reading; see sec
 
 ## 8. Heat pump setpoint and sensor offset
 
-### In assist: a PI loop of its own
+### In assist: a PI loop of its own, in the head's frame
 
-Up to revision 5.2 assist set the heat pump to its own reading + 1 F while the tekmar read short and its own reading − 1 F otherwise, and rewrote it every time the tekmar reading changed. That is an on/off thermostat on top of an inverter: the tekmar reports whole degrees, the room sits on the boundary while assist holds it, and the setpoint flipped by 2 F many times an hour (section 12). Revision 6 gives the heat pump a steady target and changes it slowly:
+Up to revision 5.2 assist set the heat pump to its own reading + 1 F while the tekmar read short and its own reading − 1 F otherwise, and rewrote it every time the tekmar reading changed. That is an on/off thermostat on top of an inverter: the tekmar reports whole degrees, the room sits on the boundary while assist holds it, and the setpoint flipped by 2 F many times an hour (section 12). Revision 6.1 gives the heat pump a steady target, changes it slowly, and works throughout in the head's own frame, its reading as HA shows it:
 
-    heat pump setpoint = room setpoint + learned offset + trim      (I)
-                         + 0.5 F while the room reads short          (P)
+    heat pump setpoint = level                                    (I)
+                         + 0.5 F while the room reads short       (P)
                          − 0.5 F while it reads over
+                         kept within the head's reading − 2 .. + 2 F
 
-The trim moves only in assist, on the same interval error as the staging integrator (section 6):
+**Why the head's frame.** The head controls on its own sensor in Celsius, in 0.5 C steps, and hass-kumo converts to and from Fahrenheit with Mitsubishi's tables (`custom_components/kumo/temperature.py`), which are uneven around 64-66 and 69-72 F: a setpoint of 67 F is 19.5 C and 68 F is 20.0 C, but 69 F is 21.0 C; readings of 19.0 and 19.5 C both show 67 F, and 20.5 and 21.0 C both show 69 F. The average of (head reading − tekmar reading), the learned offset, therefore shifts with the room temperature, and it shifts again while the head heats (on the first live day the MHK2 rose 2 F while the tekmar rose 3 F). A setpoint built on that offset drifts underneath any loop built on it. Revision 6.1 keeps the loop's memory in the head's frame instead, like the floor level is a floor temperature. Because the head has its own integral control, the setpoint that holds the room depends little on the load: it is roughly where the head reads when the tekmar reads setpoint, with the head heating, which is exactly what the offset gets wrong.
 
-| Room over the interval | Trim |
+**The level** (`input_number.hsc_<zone>_hp_level`, F) moves only in assist, on the same interval error as the staging integrator (section 6):
+
+| Room over the interval | Level |
 |---|---|
-| 1 F or more short | Rises 1 F per 30 minutes (`trim_rise_minutes_per_degree`). Anything over 1 F counts as 1 F, so a large gap, which is recovery's job, cannot wind it up. |
-| At setpoint | Falls 1 F per 120 minutes (`trim_settle_minutes_per_degree`), so the heat pump backs off once the floor has caught up |
-| 1 F or more over | Falls 1 F per 30 minutes (`trim_over_minutes_per_degree`) |
+| 1 F or more short | Rises 1 F per 30 minutes (`level_rise_minutes_per_degree`). Anything over 1 F counts as 1 F, so a large gap, which is recovery's job, cannot wind it up. |
+| At setpoint | Falls 1 F per 120 minutes (`level_settle_minutes_per_degree`), so the heat pump backs off once the floor has caught up |
+| 1 F or more over | Falls 1 F per 30 minutes (`level_over_minutes_per_degree`) |
 
-It is limited to −3 F to +2 F, and starts at 0 whenever assist starts from boost or recovery. With the room 1 F short and a fresh trim, the heat pump is asked for about a degree more than it reads, the same small call as before; the difference is that the call does not flip off and on as the reading flickers.
-
-The heat pump's own reading is no longer used in assist, so a dropout of its wireless sensor (below) no longer moves the assist setpoint. The learned offset is frozen in assist and taper, so the trim is the only thing that moves the setpoint there.
+- It does not move past the edge of the window in the direction it is moving (anti-windup).
+- It starts, whenever assist starts from boost or recovery, at the head's reading + the gap the tekmar sees − 0.5 F (`assist_start_bias`): the head setpoint that would close the gap, less the half degree by which "reads short" usually overstates it.
+- It learns only on a trusted reading (below). On an untrusted reading the head is controlling on its internal sensor, a different frame: the level is set the same way as at the start, in that frame, and nothing is learned. When the level ends up more than 1 F outside the window (the frame moved back when the MHK2 reconnected, or a new helper starts at 40 F), it is set the same way again.
+- It is kept in taper, so a failed taper resumes assist where it was.
 
 **Rate limit.** While the heat pump is in heat mode, `script.hsc_set_heat_pump` changes its setpoint at most once every 10 minutes (`heat_pump_min_minutes_between_changes`), in every stage, and stamps `input_datetime.hsc_<zone>_hp_last_change` when it does. A change that has to wait is not sent; the next run asks again. Turning the heat pump on, with its setpoint, is not delayed (how soon it may start again is `min_minutes_heat_pump_off`), and a stamp in the future never blocks a change. The cost is that a setpoint change made at the wall while the heat pump is heating reaches it up to 10 minutes later.
 
-**Leaving assist: taper.** Assist hands over to `taper` once the room has not read short for 20 minutes (`assist_hold_minutes`) and the trim has fallen to −1.5 F (`taper_start_trim`), meaning the heat pump has already backed off on its own. In real cold the trim stays above that, so assist holds and the heat pump keeps modulating; in the simulated cold spell assist ran 24 hours a day once the floor reached its cap. Taper is release for the heat pump: its setpoint steps down 1 F every 15 minutes (`taper_step_minutes`) from where the trim put it to setpoint + offset − 2.5 F (`taper_end_trim`), the first step on entry, and the last step is held one more step. That is usually one step and 15 minutes. If the room holds, taper hands to boost and the heat pump is turned off (or rests, in freeze-risk weather); if the room reads short, assist resumes with the trim as it was, without the heat pump being switched off and on. A 2 F gap takes the shortcut to recovery from taper too.
+**Leaving assist: taper.** Assist hands over to `taper` once the room has not read short for 20 minutes (`assist_hold_minutes`), the head's reading is trusted, and the level has come down to 1.5 F under setpoint + offset (`taper_start_backoff`), meaning the heat pump has already backed off on its own. The offset is the reference here because it is a slow average, steadier than any single reading; an error in it only moves when taper starts, and a premature taper hands back to assist as soon as the room reads short. In real cold the level stays up, so assist holds and the heat pump keeps modulating; in the simulated cold spell assist ran around the clock once the floor reached its cap. Taper is release for the heat pump: its setpoint steps down 1 F every 15 minutes (`taper_step_minutes`) from where assist had it (the level, inside the window) to 2 F under its own reading (`taper_end_below_reading`), the first step on entry, and the last step is held one more step. That is usually one or two steps. If the room holds, taper hands to boost and the heat pump is turned off (or rests, in freeze-risk weather); if the room reads short, assist resumes with the level as it was, without the heat pump being switched off and on. A 2 F gap takes the shortcut to recovery from taper too.
 
 Up to revision 5.2 assist ended 20 minutes after the room last read short and switched the heat pump off. With the radiant maxed out, the room sagged again and assist was re-armed, so the heat pump was turned off and on several times a day (section 12).
 
-If Home Assistant goes down in assist or taper, the heat pump is left in heat mode between 3 F below and 2.5 F above setpoint + offset.
+**Recovery** asks for the head's own reading plus the gap the tekmar sees, at least 2 F (`recovery_min_lead`), so the head runs hard whatever sensor it is on, and if Home Assistant went down it would stop about at setpoint on its own sensor. Up to revision 5.2 recovery asked for setpoint − 1 + offset; after a drift to 2 F short that was barely above the head's own reading, and in simulation the head sat idle for most of such recoveries.
+
+If Home Assistant goes down in assist or taper, the heat pump is left in heat mode within 2 F of its reading at the time.
 
 ### Learned offset
 
-The controller keeps a slow running average of (heat pump reading - room reading), clamped to +/-3 F. The weight of a new reading is scaled by the time since the last run, so the average adapts at the same pace however often the automation runs. It is used for every heat pump setpoint, which are expressed in tekmar terms:
+The controller keeps a slow running average of (heat pump reading - room reading), clamped to +/-3 F. The weight of a new reading is scaled by the time since the last run, so the average adapts at the same pace however often the automation runs. From revision 6.1 it places no heat pump setpoint. It does two things:
 
-| Situation | Heat pump setpoint |
-|---|---|
-| `recovery` | Setpoint - 1 F + offset |
-| `assist` | Setpoint + offset + trim ± 0.5 F |
-| `taper` | Stepping down to setpoint + offset - 2.5 F |
-| Resting (freeze-risk weather) | Setpoint - 3 F + offset |
+- **Trust.** Any reading more than 3 F (`offset_max_deviation`) from where it is expected, the tekmar reading plus the learned offset, is treated as the fallback to the internal sensor when the MHK2's wireless link drops (warm coils from other zones can make that sensor read well off). Such a reading is not learned from, and the heat pump level does not learn while it lasts. The commands still use it: it is what the head is controlling on. If the true offset ever moved by more than 3 F from the learned one, readings would stay untrusted and the offset could not relearn; that would indicate a sensor problem, and the offset helper can be set by hand.
+- **The taper gate** (above).
 
-The offset is learned in every stage except assist and taper, where it is frozen (revision 6).
-
-- The MHK2 does not depend on airflow through the unit, so the offset is learned in every mode, including off (but not in the assist and taper stages, above).
-- If the wireless link drops, the unit falls back to its internal sensor, which can be far off (for example warm coils from other zones calling while this unit is off). Any reading more than 3 F (`offset_max_deviation`) from where it is expected, which is the tekmar reading plus the learned offset, is treated as that fallback: it is ignored for learning. (Up to revision 5.2 it was also not used to place the assist setpoint; assist no longer uses the reading.) If the true offset ever moved by more than 3 F from the learned one, readings would stay untrusted and the offset could not relearn; that would indicate a sensor problem, and the offset helper can be set by hand.
-- During such a dropout the heat pump is controlling on its internal sensor. The controller does not detect or correct for this beyond not trusting the reading.
+The MHK2 does not depend on airflow through the unit, so the offset is learned in every stage and mode, including off. If there is no heat pump reading at all, the room reading plus the offset stands in for it.
 
 ### Freeze protection
 
-When the heat pump is not needed (`radiant_only` or `boost`):
+When the heat pump is not needed (`radiant_only`, `boost` or `release`):
 
-- 24-hour outdoor average below `freeze_protect_outdoor_temp`, or outdoor reading missing: rest in heat mode at setpoint - 3 F (`rest_droop`), below the 2 F recovery threshold.
+- 24-hour outdoor average below `freeze_protect_outdoor_temp`, or outdoor reading missing: rest in heat mode at setpoint - 3 F (`rest_droop`), below the 2 F recovery threshold. From revision 6.1 there is no offset in it, so a constant room setpoint gives the resting heat pump a constant setpoint, with no writes as the offset moves. (On the head's sensor, which reads about 1 F under the tekmar, that is about 2 F under setpoint in tekmar terms; in simulation 3 and 4 F gave identical results.)
 - Otherwise: off.
 
 The threshold is set well above the outdoor temperature at which the radiant alone could no longer hold about 50 F in an unoccupied house, which is enough to keep the pipes from freezing. The Living Room uses 20 F (30 F up to revision 4.1, sized for 60 F); in the simulator the radiant alone, on the tekmar's own control, holds about 50 F down to roughly 10 F outdoors. The Den is set to -20 F, which effectively disables it. There is 2 F of hysteresis.
@@ -325,7 +323,7 @@ The threshold is set well above the outdoor temperature at which the radiant alo
 | Home Assistant restarts | Stage, integrator, offset and timestamps are restored from helpers. The automation also runs at start. |
 | Home Assistant down, in `radiant_only` or `recovery` | Both devices sit at ordinary settings. |
 | Home Assistant down, in `boost` | The floor minimum stays where it was. This can overheat the room if the weather warms. It is the accepted risk of using the floor minimum, and is the same exposure the earlier regression control had. |
-| Home Assistant down, in `assist` or `taper` | As for boost, and the heat pump is left in heat mode between 3 F below and 2.5 F above setpoint + offset. |
+| Home Assistant down, in `assist` or `taper` | As for boost, and the heat pump is left in heat mode within 2 F of its reading at the time. |
 | Home Assistant down in freeze-risk weather | The heat pump is already resting at setpoint - 3 F and acts as a backstop. |
 
 ## 10. Helpers
@@ -341,8 +339,8 @@ Per zone, where `<zone>` is `living_room` or `den`. Eighteen helpers in total, d
 | `input_number.hsc_<zone>_integral` | Number | Staging integrator. Min -100, max 100, step 0.1. The controller keeps it between `staging_integrator_minimum` and `assist_start_degree_minutes`, which must stay inside these bounds. |
 | `input_number.hsc_<zone>_floor_level` | Number | Learned floor level in F. Min 0, max 100, step 0.01 |
 | `input_number.hsc_<zone>_hp_offset` | Number | Min -3, max 3, step 0.01 |
-| `input_number.hsc_<zone>_hp_trim` | Number | Heat pump trim in F (revision 6). Min -5, max 5, step 0.01; the controller clamps it to `trim_min` .. `trim_max` on every read |
-| `input_datetime.hsc_<zone>_hp_last_change` | Date and time | When the controller last changed the heat pump's setpoint while it was heating (revision 6, the rate limit) |
+| `input_number.hsc_<zone>_hp_level` | Number | Heat pump level in F, the head setpoint assist works from (revision 6.1). Min 40, max 90, step 0.01. A new helper starts at 40, which assist re-seeds on its first run |
+| `input_datetime.hsc_<zone>_hp_last_change` | Date and time | When the controller last changed the heat pump's setpoint while it was heating (revision 6.1, the rate limit) |
 
 None of these has an `initial:` value set, so Home Assistant restores the last value on restart.
 
@@ -363,7 +361,7 @@ Set per zone at the top of the automation.
 | `assist_carry_degree_minutes` | 30 | Staging integrator value when taper hands back to boost. Keep below `assist_start_degree_minutes`. |
 | `integral_decay_at_setpoint` | 0.25 | Degree-minutes lost per minute at setpoint |
 | `staging_integrator_minimum` | -30 | Most excess the staging integrator will remember |
-| `assist_hold_minutes` | 20 | Assist may hand to taper this long after the room last read short (and once the trim is at `taper_start_trim`) |
+| `assist_hold_minutes` | 20 | Assist may hand to taper this long after the room last read short (and once the level has backed off by `taper_start_backoff`) |
 | `level_settling_minutes` | 45 | The floor level does not learn for this long after boost starts |
 | `integral_minutes_per_degree` | 90 | The floor level moves 1 F per this many degree-minutes of error |
 | `floor_behind_margin` | 1 | The radiant is behind when the floor is this far under the level |
@@ -377,16 +375,17 @@ Set per zone at the top of the automation.
 | `release_step_minutes` | 30 | In `release`, the floor minimum steps down 1 F per this many minutes, and the last step is held this long |
 | `offset_learning_rate` | 0.05 | Weight of a new offset observation, per 5 minutes |
 | `offset_max_deviation` | 3 | Heat pump readings further than this from the room reading plus the learned offset are not trusted |
-| `heat_pump_min_minutes_between_changes` | 10 | While the heat pump heats, its setpoint changes at most once per this many minutes (revision 6) |
-| `assist_start_trim` | 0 | Heat pump trim on entering assist, in F added to setpoint + offset |
-| `trim_rise_minutes_per_degree` | 30 | The trim rises 1 F per this many minutes while the room reads short |
-| `trim_settle_minutes_per_degree` | 120 | ...falls 1 F per this many minutes while it reads at setpoint |
-| `trim_over_minutes_per_degree` | 30 | ...and 1 F per this many minutes while it reads over |
-| `trim_proportional_step` | 0.5 | Heat pump setpoint nudge, in F, while the room reads short (+) or over (−) |
-| `trim_min`, `trim_max` | -3, 2 | Trim limits |
-| `taper_start_trim` | -1.5 | Assist hands to taper only once the trim has fallen to this |
+| `heat_pump_min_minutes_between_changes` | 10 | While the heat pump heats, its setpoint changes at most once per this many minutes (revision 6.1) |
+| `assist_start_bias` | -0.5 | Assist starts the level at the head's reading + the tekmar gap + this |
+| `level_rise_minutes_per_degree` | 30 | The level rises 1 F per this many minutes while the room reads short |
+| `level_settle_minutes_per_degree` | 120 | ...falls 1 F per this many minutes while it reads at setpoint |
+| `level_over_minutes_per_degree` | 30 | ...and 1 F per this many minutes while it reads over |
+| `heat_pump_proportional_step` | 0.5 | Heat pump setpoint nudge, in F, while the room reads short (+) or over (−) |
+| `heat_pump_window_lead`, `heat_pump_window_lag` | 2, 2 | In assist the heat pump setpoint stays within this far above and below its own reading |
+| `recovery_min_lead` | 2 | Recovery asks for at least the head's reading + this |
+| `taper_start_backoff` | -1.5 | Assist hands to taper once the level is this far from setpoint + offset |
 | `taper_step_minutes` | 15 | Taper lowers the heat pump setpoint 1 F per this many minutes, and holds the last step this long |
-| `taper_end_trim` | -2.5 | Taper steps down to setpoint + offset + this |
+| `taper_end_below_reading` | 2 | Taper steps down to the head's reading minus this |
 
 ## 12. Test status and revision history
 
@@ -618,57 +617,83 @@ Not yet established:
 
 Open observation from the backtest: on the Nov 22 return the room was 2-3 F low but recorded call duty was 80%, where the tekmar manual implies 100%. This may be the 0.1-hour resolution of the heat-hours counter.
 
-### Revision 6 (2026-11-30): the heat pump in assist
+### Revision 6.1 (2026-11-30): the heat pump in assist
 
-Finding: assist drove the inverter heat pump like an on/off thermostat. It set the heat pump to its own reading + 1 F while the tekmar read short and − 1 F otherwise, and rewrote it on every change of the tekmar reading. The tekmar reports whole degrees and assist holds the room on the boundary, so the setpoint flipped by 2 F up to 24 times an hour. In the simulator at a steady 25 °F the compressor started 5.7 times an hour with a median run of 3 minutes, and the room averaged 0.5 F under setpoint, because "satisfied" meant the reading had rounded up to setpoint. The design's "heat pump starts" metric counted only off → heat mode changes (2 in that run), so none of this showed in the earlier tables. Assist also ended by switching the heat pump off 20 minutes after the last short reading; with the radiant maxed out the room sagged and assist re-armed, several times a day.
+Revision 6.1 follows 5.2 directly. A revision 6 with the same structure, built on the learned offset, was simulated and committed but never deployed; it is described under the alternatives below.
 
-The Kumo entity's heating/idle status is derived from the setpoint, not reported by the unit, so the head's real run state cannot be observed, and the simulator's head (starts 0.5 F under its setpoint, stops 1 F over, a slow integral on its output) is a guess. Revision 6 was therefore judged first on what the controller itself sends (setpoint changes, call/satisfied reversals, turn-ons) and checked under four guesses at the head's behavior. Priorities set for it: once in assist the heat pump is needed, so comfort comes first; the floor stays at floor + 1 in assist; no more than one heat pump setpoint change per 10 minutes.
+**Finding 1: assist drove the inverter heat pump like an on/off thermostat.** It set the heat pump to its own reading + 1 F while the tekmar read short and − 1 F otherwise, and rewrote it on every change of the tekmar reading. The tekmar reports whole degrees and assist holds the room on the boundary, so the setpoint flipped by 2 F up to 24 times an hour. In the simulator at a steady 25 °F the compressor started 5.7 times an hour with a median run of 3 minutes, and the room averaged 0.5 F under setpoint, because "satisfied" meant the reading had rounded up to setpoint. The design's "heat pump starts" metric counted only off → heat mode changes (2 in that run), so none of this showed in the earlier tables. Assist also ended by switching the heat pump off 20 minutes after the last short reading; with the radiant maxed out the room sagged and assist re-armed, several times a day.
 
-Changes:
+**Finding 2: the learned offset is the wrong frame for a command.** hass-kumo converts the head's 0.5 C readings and setpoints to Fahrenheit with Mitsubishi's uneven tables (section 8), so the average of (head reading − tekmar reading) shifts with room temperature, and it shifts again while the head heats. Recovery's setpoint − 1 + offset was barely above the head's own reading after a drift to 2 F short: the head sat idle for 11 to 13 of the 17 minutes of drift recoveries in simulation. And when the MHK2's link drops, the head controls on an internal sensor that can read several degrees off, so any setpoint built on the offset is in the wrong frame altogether.
 
-1. Assist runs the heat pump on a PI loop: setpoint + learned offset + trim, ± 0.5 F while the room reads short or over. The trim rises 1 F per 30 minutes while the room reads short, falls 1 F per 120 minutes at setpoint and per 30 minutes over, is limited to −3 .. +2 F and starts at 0 (section 8). The heat pump's own reading is no longer used in assist; the learned offset is frozen in assist and taper.
-2. `script.hsc_set_heat_pump` changes the setpoint of a heating heat pump at most once every 10 minutes, in every stage. Turning it on is not delayed.
-3. New stage `taper`, between `assist` and `boost`: entered when assist has gone 20 minutes without a short reading and the trim has fallen to −1.5 F; steps the setpoint down 1 F per 15 minutes to setpoint + offset − 2.5 F, then hands to boost and turns the heat pump off. A short reading returns to assist with the trim kept.
-4. New helpers `input_number.hsc_<zone>_hp_trim` and `input_datetime.hsc_<zone>_hp_last_change`, and the `taper` option on the stage helpers. Tunable `assist_call_delta` removed.
+The Kumo entity's heating/idle status is derived from the setpoint, not reported by the unit, so the head's real run state cannot be observed. Revision 6.1 was therefore judged first on what the controller itself sends (setpoint changes, call/satisfied reversals, turn-ons) and checked under several head models. Priorities set for it: once in assist the heat pump is needed, so comfort comes first; the floor stays at floor + 1 in assist; no more than one heat pump setpoint change per 10 minutes; no new sensors on the Mitsubishi.
+
+Changes from 5.2:
+
+1. **Assist** runs the heat pump on a PI loop in its own frame: a learned level (`input_number.hsc_<zone>_hp_level`) ± 0.5 F, kept within 2 F of the head's reading (section 8). The level starts at the head's reading + the tekmar gap − 0.5 F, rises 1 F per 30 minutes while the room reads short, falls 1 F per 120 minutes at setpoint and per 30 minutes over, learns only on a trusted reading, and is re-seeded when the reading is untrusted or the level ends up far outside the window.
+2. **Rate limit**: `script.hsc_set_heat_pump` changes the setpoint of a heating heat pump at most once every 10 minutes, in every stage. Turning it on is not delayed.
+3. **New stage `taper`** between `assist` and `boost`: entered when assist has gone 20 minutes without a short reading and the level has come down 1.5 F under setpoint + offset; steps the setpoint down 1 F per 15 minutes to 2 F under the head's reading, then hands to boost and turns the heat pump off. A short reading returns to assist with the level kept.
+4. **Recovery** asks for the head's reading + the tekmar gap, at least + 2 F.
+5. **Freeze rest** at setpoint − 3 F without the offset.
+6. **The learned offset** is still learned, in every stage; it judges whether the head's reading can be trusted and gates assist → taper, and places no setpoint.
+7. New helpers `input_number.hsc_<zone>_hp_level` and `input_datetime.hsc_<zone>_hp_last_change`, the `taper` option on the stage helpers, eleven new tunables; `assist_call_delta` removed.
 
 Alternatives simulated:
 
-- **Minimum call and rest times on the old rule** (20 and 15 minutes). Compressor starts at 25 °F fell from 5.7 to 0.6 an hour, but the room swung more (standard deviation 0.22 → 0.81 F), and the rest periods let assist time out and restart (turn-ons 2 → 28).
-- **A pure integral trim aimed under setpoint** (gas first). Few setpoint changes, but slow: the room spent about twice as long 2 F short as revision 5.2, and a taper that ate the trim under heavy load produced a taper → sag → recovery loop through a cold-snap night. Adding the 0.5 F proportional step, once comfort in assist came first, fixed both.
-- **Floor + 2 in assist.** Slightly fewer heat pump hours, more time 2 F short; floor + 1 kept, so the radiant is held up without pushing it flat out.
-- **Remembering the trim between assist runs.** No effect once assist starts at 0.
-- **Holding assist while the floor is within 1 F of its cap.** It held the cold steady state, but its margin rests on the floor reading 84 rather than 83 near a tekmar limit that has not been observed, and its only way out is the room reading over. Requiring the trim to fall to −1.5 F (rather than −1) before tapering gives the same cold steady state without depending on the floor, and halves turn-ons elsewhere. With taper starting at −1.5, ending it at −2 left almost no step (most tapers lasted 0 to 5 minutes), so the end moved to −2.5, one 15-minute step.
+- **Minimum call and rest times on the 5.2 rule** (20 and 15 minutes). Compressor starts at 25 °F fell from 5.7 to 0.6 an hour, but the room swung more and the rest periods let assist time out and restart (turn-ons 2 → 28).
+- **A pure integral aimed under setpoint** (gas first). Slow: about twice as long 2 F short as 5.2. Adding the 0.5 F proportional step, once comfort in assist came first, fixed it.
+- **Floor + 2 in assist.** Slightly fewer heat pump hours, more time 2 F short; floor + 1 kept.
+- **Revision 6: the same loop on setpoint + offset + trim**, with the offset frozen in assist and taper, recovery at setpoint − 1 + offset and the rest at setpoint − 3 + offset. Against the realistic head below, it spent 9.5 hours 2 F short against 6.1's 5.9, recovery left the head idle for 170 of 654 minutes (6.1: 15 of 432), and in a 4-hour dropout with the internal sensor reading 5 F warm the head barely ran (240 minutes 2 F short; 6.1: none). Under a head that starts 1 F under its setpoint and stops 2 F over, revision 6 spent 64 hours 2 F short (6.1: 8).
+- **A floor-cap gate on taper** (no taper while the floor is within 1 F of its cap). It held the cold steady state, but rested on the floor reading 84 rather than 83 near a tekmar limit that has not been observed; the taper gate on the heat pump's own backing-off gives the same steady state.
+- **Other taper gates for 6.1**: how far the level had fallen since assist started (assist stayed armed for days after a return from away, because the seed is taken while the room is cold); the level against the head's reading + the gap (that reference jumps with the reading's bins and tripped taper on cold afternoons); an hour without the head being asked to heat (2.9 times the turn-ons). Setpoint + offset, a slow average, was the only one better than revision 6 on everything.
+- **`rest_droop` 4 instead of 3** once the offset left the rest: identical results.
 
-Simulated, 838 hours (the ten scenarios, the week of 2026-11-30 at 65 °F, steady 25 to 40 °F and the four winter scenarios below), revision 5.2 → 6, under four guesses at the head's own thermostat:
+Simulated, 838 hours: the ten scenarios, the week of 2026-11-30 at 65 °F, steady 25 to 40 °F and the four winter scenarios below. The "realistic" head reads and takes setpoints through hass-kumo's tables and reads up to 1 F relatively colder while it heats ([`realism_eval.py`](../tools/heat_stage_sim/realism_eval.py)):
 
-| Head model | Turn-ons | Modeled compressor starts | Setpoint changes | Reads short (h) | 2 F short (h) | Reads over (h) | Heat pump full-load h |
-|---|---|---|---|---|---|---|---|
-| As modeled | 236 → 32 | 1635 → 306 | 3640 → 1337 | 304 → 171 | 11.8 → 7.0 | 71 → 106 | 120 → 147 |
-| Tighter band (on 0.25 F under, off 0.5 F over) | 216 → 25 | 2119 → 649 | 4175 → 1380 | 298 → 151 | 8.8 → 6.6 | 72 → 75 | 122 → 142 |
-| Wider band (on 1 F under, off 2 F over) | 263 → 96 | 267 → 199 | 1105 → 1074 | 377 → 210 | 72.6 → 10.1 | 72 → 190 | 109 → 156 |
-| Slow inverter | 236 → 33 | 1713 → 329 | 3762 → 1211 | 308 → 165 | 11.5 → 6.6 | 72 → 99 | 121 → 146 |
+| Realistic head | Revision 5.2 | Revision 6.1 | (Revision 6) |
+|---|---|---|---|
+| Heat pump turn-ons | 282 | 61 | 70 |
+| Setpoint changes | 1910 | 1208 | 1135 |
+| Modeled compressor starts | 895 | 432 | 368 |
+| Hours reading short | 323 | 172 | 182 |
+| Hours 2 F short | 24.0 | 5.9 | 9.5 |
+| Hours reading over | 77 | 117 | 147 |
+| Heat pump full-load hours | 117 | 147 | 155 |
+| Recovery minutes with the head idle | 649 of 1897 | 15 of 432 | 170 of 654 |
+| Rest setpoint changes (idealized head) | 6 | 0 | 6 |
 
-No two setpoint changes were closer than 10 minutes in any run. Winter scenarios (charts in [heat_stage_controller_scenarios.md](heat_stage_controller_scenarios.md)):
+Under the other head conditions (reading warmer instead of colder while heating; starting 0.25 F under its setpoint and stopping 0.5 F over; starting 1 F under and stopping 2 F over; a slow inverter) revision 6.1 had the least time 2 F short in every case (6.1 to 7.9 hours, against 7.7 to 130 for 5.2), and fewer turn-ons than 5.2 in every case. No two setpoint changes were closer than 10 minutes in any run.
 
-| Scenario | Revision 5.2 | Revision 6 |
+Winter scenarios, realistic head (charts in [heat_stage_controller_scenarios.md](heat_stage_controller_scenarios.md)):
+
+| Scenario | Revision 5.2 | Revision 6.1 |
 |---|---|---|
-| Cold spell: 6 days at 68 °F, from a day in the 40s down to lows 21-24 °F, highs 32-35 °F | 42 turn-ons. Last 48 h: assist 89%, 11 setpoint changes/h, 4.6 modeled starts/h, reads short 36% | 2 turn-ons. Assist all day from day 2 with the floor at its cap and the heat pump averaging 29% output. Last 48 h: 2.0 changes/h, 0.42 modeled starts/h, reads short 22%, over 3% |
-| Cold return: away at 60 °F, 68 °F from 17:00 | 24 turn-ons, recovery 5 times | 1 turn-on: recovery 17:00-18:08, then assist throughout, 1.9 changes/h |
-| Mild return: 46-55 °F | 13 turn-ons; radiant only at 12:45 the next day | 3 turn-ons; assist held overnight while the floor climbed back from 67 to 78 °F (room short 23% against 52%), radiant only at 13:42 the next day |
-| Boost return: 41-49 °F | 17 turn-ons | 5 turn-ons; assist held until 11:25 the next day while the floor climbed from 70 to 80 °F, radiant only at 14:25 |
+| Cold spell: 6 days at 68 °F, from a day in the 40s down to lows 21-24 °F, highs 32-35 °F | 65 turn-ons. Last 48 h: assist 46%, boost 48%, recovery 6%, 3.8 setpoint changes/h, 1.8 modeled starts/h, reads short 54% | 9 turn-ons. Last 48 h: assist 100% with the floor at its cap and the heat pump averaging 29% output, 2.2 changes/h, 0.7 modeled starts/h, no turn-ons, reads short 20%, over 1% |
+| Cold return: away at 60 °F, 68 °F from 17:00 | 43 turn-ons; 27 in the last 48 h, recovery 6% of it | 2 turn-ons: recovery 17:00-18:09, then assist throughout |
+| Mild return: 46-55 °F | 11 turn-ons; radiant only at 12:21 the next day | 4 turn-ons; assist held overnight while the floor climbed back, radiant only at 12:46 |
+| Boost return: 41-49 °F | 13 turn-ons; radiant only at 16:30 the next day | 5 turn-ons; assist until 10:10, radiant only at 18:25 |
 
-The costs: 20 to 40% more heat pump energy, because the room is held nearer setpoint; more time reading over; in steady cold the room makes a slow sawtooth of about ±0.75 F every 3 to 4 hours, the limit of a loop on a whole-degree reading; and assist stays armed longer after a return from away, with the heat pump mostly idling. In the mild and boost-weather returns the heat pump is still re-armed for short runs on the following nights. That comes from the staging thresholds, not from assist (revision 5.2 does the same, with more turn-ons): radiant only discards the learned level at midday, boost restarts from the floor reading in the evening, and in mild weather the floor recovers slowly.
+Dropouts, realistic head, the head on its internal sensor:
 
-Checked for revision 6: the earlier revisions in the simulator give results identical to before the change; [`ha_runtime_test.py`](../tools/heat_stage_sim/ha_runtime_test.py) runs the package in a real Home Assistant with stand-in entities and passes all 18 checks on 2026.11.3 (stage changes, setpoints, the rate limit, a stamp in the future, the frozen offset, radiant off in taper, the freeze rest, a disabled zone), with no warnings logged.
+| Case | 5.2: 2 F short | 6.1: 2 F short |
+|---|---|---|
+| Assist, 1 hour, internal sensor 5 F warm | 49 min | 0 min |
+| Assist, 4 hours, 5 F warm | 259 min (room down to 62.8 °F) | 0 min (room down to 66.6 °F) |
+| Assist, 4 hours, 3 F cold | 4 min | 2 min |
+| Recovery from 60 °F, 2 hours, 5 F warm | 221 min | 72 min |
 
-Not yet established for revision 6:
+The costs: about 26% more heat pump energy than 5.2, because the room is held nearer setpoint; more time reading over; in steady cold the room makes a slow sawtooth of about ±0.75 F every few hours, the limit of a loop on a whole-degree reading; and assist stays armed overnight after a return from away, with the heat pump mostly idling, while the floor climbs back. In the mild and boost-weather returns the heat pump is still re-armed for short runs on the following nights; that comes from the staging thresholds, not from assist, and 5.2 does the same with more turn-ons (radiant only discards the learned level at midday, boost restarts from the floor reading in the evening, and in mild weather the floor recovers slowly).
 
-- How the real head responds to a setpoint held within a degree of its reading for hours: whether it modulates down or cycles on and off at its own thermostat.
-- Whether Kumo Cloud reports back the setpoint written. The unit works in 0.5 °C steps; if it reports a different °F value, the script resends the setpoint every 10 minutes, which the rate limit caps but which shows as extra writes.
+Checked for revision 6.1: earlier revisions in the simulator give results identical to before the change; Home Assistant's config check is clean; [`ha_runtime_test.py`](../tools/heat_stage_sim/ha_runtime_test.py) runs the package in Home Assistant 2026.11.3 with stand-in entities and passes all 24 checks with no warnings logged: seeding, the window and anti-windup, the rate limit, a stamp in the future, the taper gate and steps, taper → assist, taper → boost, reading-relative recovery (also during a dropout), the level re-seeded in a dropout and on reconnect, the offset not learned from an untrusted reading, radiant off in taper, the freeze rest without the offset (constant when the offset moves) and a disabled zone.
+
+Not yet established for revision 6.1:
+
+- How the real head responds to a setpoint held within a degree or two of its reading for hours: whether it modulates down or cycles at its own thermostat.
+- Whether Kumo Cloud reports back the setpoint written. If it reports a different F value, the script resends every 10 minutes, which the rate limit caps but which shows as extra writes.
 - Whether one change per 10 minutes is quick enough when the load steps in the real house, and the size of the sawtooth there.
+- Whether a window of ±2 F around the head's reading is wide enough in deep cold, and how often taper is tried and fails.
 - The overnight re-arming in mild weather (above).
 
-The open items under revision 5.2 still apply, except the one on assist's 1 F call, which revision 6 replaces.
+The open items under revision 5.2 still apply, except the one on assist's 1 F call, which revision 6.1 replaces.
 
 ## 13. Rollout
 
@@ -680,18 +705,17 @@ Done:
 4. A "Heat stage controller" section was added to the Heating Plant dashboard view, including "Last read short" and "Floor level (learned)" tiles per zone.
 5. Both zones were enabled at 11:30 on 2026-11-26.
 
-To deploy revision 6:
+To deploy revision 6.1 (from 5.2):
 
-1. Check that neither zone is in `assist` or `recovery`. (A zone already in assist when the new helpers appear starts with the trim at its lower limit, so the heat pump is asked for 3 F under setpoint + offset until the trim climbs, about 2 F an hour while the room reads short. Safe, but slow; setting `input_number.hsc_<zone>_hp_trim` to 0 avoids it.)
-2. Pull the repo on the Home Assistant host.
-3. Restart Home Assistant. Revision 6 adds input_number and input_datetime helpers and a stage option, and changes a script and the automation; a restart loads them together. (Without a restart: reload input numbers, input date/times and input selects first, then scripts, then automations.)
-4. Check that `input_number.hsc_<zone>_hp_trim` and `input_datetime.hsc_<zone>_hp_last_change` exist and that the stage dropdowns offer `taper`.
+1. Pull the repo on the Home Assistant host.
+2. Restart Home Assistant. Revision 6.1 adds input_number and input_datetime helpers and a stage option, and changes a script and the automation; a restart loads them together. (Without a restart: reload input numbers, input date/times and input selects first, then scripts, then automations.)
+3. Check that `input_number.hsc_<zone>_hp_level` and `input_datetime.hsc_<zone>_hp_last_change` exist and that the stage dropdowns offer `taper`. The new level starts at 40 F and the new stamp at a midnight; neither needs setting by hand (assist seeds the level, or re-seeds it on its first run if a zone is already in assist, and a stamp in the future does not block a change).
 
-To roll back to revision 5.2: set both stage helpers to `boost` first (revision 5.2 skips a zone whose stage it does not know, such as `taper`), then check out the revision 5.2 package and reload. The new helpers can be left in place.
+To roll back to revision 5.2: set both stage helpers to `boost` first if either is in `taper` (revision 5.2 skips a zone whose stage it does not know), then check out the revision 5.2 package and reload. The new helpers can be left in place.
 
 Things to watch and tune first:
 
-- Revision 6: in the Mitsubishi's history, its setpoint should change at most 6 times an hour and typically once or twice; `hsc_<zone>_hp_trim` shows what assist is asking for. `trim_rise_minutes_per_degree`: lower it if the room sits short in assist. `trim_settle_minutes_per_degree`: raise it if the heat pump backs off and the room sags. `taper_start_trim`: raise it toward −1 if assist stays armed too long with the heat pump idle; lower it if taper often hands back to assist. `heat_pump_min_minutes_between_changes`: the rate limit. `trim_proportional_step`: the immediate response to a short reading.
+- Revision 6.1: in the Mitsubishi's history, its setpoint should change at most 6 times an hour and typically once or twice; constant changes every 10 minutes would point to Kumo reporting back a different value from the one written. `hsc_<zone>_hp_level` shows what assist works from; sitting at the edge of the window for long stretches would suggest the window is too narrow. `level_rise_minutes_per_degree`: lower it if the room sits short in assist. `level_settle_minutes_per_degree`: raise it if the heat pump backs off and the room sags. `taper_start_backoff`: raise it toward −1 if assist stays armed too long with the heat pump idle; lower it if taper often hands back to assist. `heat_pump_window_lead`: the most assist asks of the head above its own reading. `heat_pump_min_minutes_between_changes`: the rate limit.
 
 - `floor_max_lead`: at 2 boost can take the tekmar to a continuous call when the level and the nudge ask for it; at 1 it is capped at about 72% on. Go back to 1 if the floor minimum is rewritten more often than the tekmar tolerates, or if the room starts overshooting after a shortfall.
 - `assist_floor_lead`: raise it to 2 to push the radiant flat out during assist, at the cost of overshoot after setbacks (section 12).
@@ -707,4 +731,4 @@ Things to watch and tune first:
 
 The code lives in one package, [`packages/heat_stage_controller.yaml`](../packages/heat_stage_controller.yaml): the helpers (section 10), the three `hsc_*` scripts and the controller automation, with its tunables at the top. It is loaded by `homeassistant: packages: !include_dir_named packages` in `configuration.yaml`.
 
-A Python port of the controller, with a room model for trying changes before deploying them, is in [`tools/heat_stage_sim/`](../tools/heat_stage_sim/), with `heat_pump_eval.py` and `winter_report.py` for the revision 6 comparisons and `ha_runtime_test.py`, which runs the package itself in a real Home Assistant.
+A Python port of the controller, with a room model for trying changes before deploying them, is in [`tools/heat_stage_sim/`](../tools/heat_stage_sim/), with `heat_pump_eval.py`, `realism_eval.py` and `winter_report.py` for the revision 6.1 comparisons and `ha_runtime_test.py`, which runs the package itself in a real Home Assistant.
