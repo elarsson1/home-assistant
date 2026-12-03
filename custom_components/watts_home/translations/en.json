@@ -1,6 +1,9 @@
 {
   "entity": {
     "number": {
+      "humidifier_setpoint": {
+        "name": "Humidifier Setpoint"
+      },
       "dehumidifier_setpoint": {
         "name": "Dehumidifier Setpoint"
       }
@@ -53,6 +56,9 @@
       },
       "emergency_heat": {
         "name": "Emergency Heat"
+      },
+      "schedule": {
+        "name": "Schedule"
       }
     }
   },
