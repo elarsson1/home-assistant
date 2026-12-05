@@ -7,7 +7,32 @@
 #
 # Loaded by `homeassistant: packages: !include_dir_named packages` in
 # configuration.yaml.
+#
+# Helpers deliberately have no `initial:` so Home Assistant restores their
+# last value across restarts.
 # =============================================================================
+
+input_boolean:
+  hold_presence:
+    name: Hold Presence
+    icon: mdi:pause
+
+input_select:
+  presence:
+    name: Presence
+    icon: mdi:crowd
+    options:
+      - Away
+      - Home
+      - With Guests
+      - Dog Alone
+
+input_datetime:
+  location_last_out_of_area:
+    name: Location Last Out of Area
+    icon: mdi:plane-train
+    has_date: true
+    has_time: true
 
 template:
   - binary_sensor:

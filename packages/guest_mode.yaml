@@ -6,7 +6,15 @@
 #
 # Loaded by `homeassistant: packages: !include_dir_named packages` in
 # configuration.yaml.
+#
+# Helpers deliberately have no `initial:` so Home Assistant restores their
+# last value across restarts.
 # =============================================================================
+
+input_boolean:
+  guests_overnight:
+    name: Guests Overnight
+    icon: mdi:bed
 
 automation:
   # Guest overnight automations
