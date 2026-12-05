@@ -1,20 +1,17 @@
 """
-Handles the file based Virtual configuration.
+Handles file-based virtual device configuration and coordination.
 
-Virtual seems to need a lot device config so rather than get rid of
-the options or clutter up the config flow system I'm adding a text file
-where the user can configure things.
+Because virtual devices require flexible, detailed configuration (durations, power simulation,
+battery lifespans, sensor linkage), devices are organized in YAML files linked to an integration entry.
 
-There are 2 pieces:
-
-- `BlendedCfg`; this class is responsible for loading the new file based
-  configuration and merging it with the flow data and options.
-
-- `UpgradeCfg`; A helper class to import configuration from the old YAML
-  layout.
+Key components:
+- `BlendedCfg`: Acts as a virtual device coordinator. Loads YAML device definitions,
+  manages entity identity and ADR-0007 naming, reconciles state with Home Assistant's
+  device and entity registries, and supplies structured payloads to platform setup.
+- `UpgradeCfg`: Helper class to import legacy pre-v0.9 configuration into the modern file layout.
 """
+from __future__ import annotations
 
-import aiofiles
 import asyncio
 import copy
 import logging
@@ -22,6 +19,7 @@ import json
 import voluptuous as vol
 import uuid
 from datetime import timedelta
+from typing import Any
 
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -29,11 +27,26 @@ from homeassistant.const import (
     CONF_UNIT_OF_MEASUREMENT,
     Platform
 )
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import slugify
 from homeassistant.util.yaml import parse_yaml, dump
 
-from .const import *
+from .const import (
+    ATTR_DEVICES,
+    ATTR_DEVICE_ID,
+    ATTR_FILE_NAME,
+    ATTR_GROUP_NAME,
+    ATTR_UNIQUE_ID,
+    ATTR_VERSION,
+    COMPONENT_DOMAIN,
+    CONF_CLASS,
+    CONF_NAME,
+    CONF_SIMULATIONS,
+    IMPORTED_GROUP_NAME,
+    default_config_file,
+    default_meta_file,
+)
 from .entity import virtual_schema
 
 
@@ -61,57 +74,59 @@ def _fix_value(value):
     return value
 
 
-async def _async_load_json(file_name):
-    _LOGGER.debug("_async_load_yaml1 file_name for %s", file_name)
+def _read_file(file_name: str) -> str:
+    with open(file_name, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def _write_file(file_name: str, content: str) -> None:
+    with open(file_name, "w", encoding="utf-8") as f:
+        f.write(content)
+
+
+async def _async_load_json(hass, file_name: str):
+    _LOGGER.debug("loading JSON %s", file_name)
     try:
-        async with aiofiles.open(file_name, 'r') as meta_file:
-            _LOGGER.debug("_async_load_yaml2 file_name for %s", file_name)
-            contents = await meta_file.read()
-            _LOGGER.debug("_async_load_yaml3 file_name for %s", file_name)
-            return json.loads(contents)
+        content = await hass.async_add_executor_job(_read_file, file_name)
+        return json.loads(content)
     except Exception as e:
-        _LOGGER.debug("_async_load_yaml3 file_name for %s", file_name)
+        _LOGGER.debug("Error loading JSON %s: %s", file_name, e)
         return {}
 
 
-async def _async_save_json(file_name, data):
-    _LOGGER.debug("_async_save_yaml1 file_name for %s", file_name)
+async def _async_save_json(hass, file_name: str, data):
+    _LOGGER.debug("saving JSON %s", file_name)
     try:
-        async with aiofiles.open(file_name, 'w') as meta_file:
-            data = json.dumps(data, indent=4)
-            await meta_file.write(data)
+        content = json.dumps(data, indent=4)
+        await hass.async_add_executor_job(_write_file, file_name, content)
     except Exception as e:
-        _LOGGER.debug("_async_load_yaml3 file_name for %s", file_name)
+        _LOGGER.debug("Error saving JSON %s: %s", file_name, e)
 
 
-async def _async_load_yaml(file_name):
-    _LOGGER.debug("_async_load_yaml1 file_name for %s", file_name)
+async def _async_load_yaml(hass, file_name: str):
+    _LOGGER.debug("loading YAML %s", file_name)
     try:
-        async with aiofiles.open(file_name, 'r') as meta_file:
-            _LOGGER.debug("_async_load_yaml2 file_name for %s", file_name)
-            contents = await meta_file.read()
-            _LOGGER.debug("_async_load_yaml3 file_name for %s", file_name)
-            return parse_yaml(contents)
+        content = await hass.async_add_executor_job(_read_file, file_name)
+        return parse_yaml(content)
     except Exception as e:
-        _LOGGER.debug("_async_load_yaml3 file_name for %s", file_name)
+        _LOGGER.debug("Error loading YAML %s: %s", file_name, e)
         return {}
 
 
-async def _async_save_yaml(file_name, data):
-    _LOGGER.debug("_async_save_yaml1 file_name for %s", file_name)
+async def _async_save_yaml(hass, file_name: str, data):
+    _LOGGER.debug("saving YAML %s", file_name)
     try:
-        async with aiofiles.open(file_name, 'w') as meta_file:
-            data = dump(data)
-            await meta_file.write(data)
+        content = dump(data)
+        await hass.async_add_executor_job(_write_file, file_name, content)
     except Exception as e:
-        _LOGGER.debug("_async_load_yaml3 file_name for %s", file_name)
+        _LOGGER.debug("Error saving YAML %s: %s", file_name, e)
 
 
 async def _load_meta_data(hass, group_name: str):
     """Read in meta data for a particular group.
     """
     async with _meta_lock:
-        data = await _async_load_json(default_meta_file(hass))
+        data = await _async_load_json(hass, default_meta_file(hass))
         return data.get(ATTR_DEVICES, {}).get(group_name, {})
 
 
@@ -121,7 +136,7 @@ async def _save_meta_data(hass, group_name, meta_data):
     async with _meta_lock:
 
         # Read in current meta data
-        devices = await _async_load_json(default_meta_file(hass))
+        devices = await _async_load_json(hass, default_meta_file(hass))
         devices = devices.get(ATTR_DEVICES, {})
 
         # Update (or add) the group piece.
@@ -132,7 +147,7 @@ async def _save_meta_data(hass, group_name, meta_data):
         _LOGGER.debug(f"meta after {devices}")
 
         # Write it back out.
-        await _async_save_json(default_meta_file(hass), {
+        await _async_save_json(hass, default_meta_file(hass), {
             ATTR_VERSION: 1,
             ATTR_DEVICES: devices
         })
@@ -144,32 +159,40 @@ async def _delete_meta_data(hass, group_name):
     async with _meta_lock:
 
         # Read in current meta data
-        devices = await _async_load_json(default_meta_file(hass))
+        devices = await _async_load_json(hass, default_meta_file(hass))
         devices = devices.get(ATTR_DEVICES, {})
 
         # Delete the group piece.
         _LOGGER.debug(f"meta before {devices}")
-        devices.pop(group_name)
+        devices.pop(group_name, None)
         _LOGGER.debug(f"meta after {devices}")
 
         # Write it back out.
-        await _async_save_json(default_meta_file(hass), {
+        await _async_save_json(hass, default_meta_file(hass), {
             ATTR_VERSION: 1,
             ATTR_DEVICES: devices
         })
 
 
-async def _save_user_data(file_name, devices):
-    await _async_save_yaml(file_name, {
+async def _save_user_data(hass, file_name, devices, simulations=None):
+    payload = {
         ATTR_VERSION: 1,
         ATTR_DEVICES: devices
-    })
+    }
+    if simulations:
+        payload[CONF_SIMULATIONS] = simulations
+    await _async_save_yaml(hass, file_name, payload)
 
 
-async def _load_user_data(file_name):
-    entities = await _async_load_yaml(file_name)
-    # make devices: optional.
-    return entities.get(ATTR_DEVICES, entities)
+async def _load_user_data(hass, file_name):
+    raw_data = await _async_load_yaml(hass, file_name)
+    if isinstance(raw_data, dict):
+        simulations = raw_data.get(CONF_SIMULATIONS, [])
+        devices = raw_data.get(ATTR_DEVICES, raw_data)
+        if ATTR_DEVICES not in raw_data:
+            devices = {k: v for k, v in raw_data.items() if k not in (ATTR_VERSION, CONF_SIMULATIONS)}
+        return devices, simulations
+    return {}, []
 
 
 def _fix_config(config):
@@ -254,43 +277,54 @@ def _make_unique_id():
 
 
 def _make_suffix(platform, device_class):
-    """Make a suitable suffix for an unnamed entity.
-    
-    Binary sensors, covers and sensors have a class so we append that,
-    everything else gets left as-is.
-    """
-    if platform in [Platform.BINARY_SENSOR, Platform.COVER, Platform.SENSOR]:
-        if device_class is None:
-            return platform
-        else:
-            return f"{device_class}"
-    return ""
+    """Make a suitable suffix for an unnamed entity."""
+    if device_class is not None:
+        return f"{device_class}"
+    return f"{platform}"
 
 
-class BlendedCfg(object):
-    """Helper class to get at Virtual configuration options.
+class BlendedCfg:
+    """Virtual device controller and configuration manager.
 
-    Reads in non config flow settings from the external config file and merges
-    them with flow data and options.
+    Acts as an in-memory hardware bridge and coordinator for a virtual device file.
+    Loads and parses YAML device definitions, determines primary and sub-entity
+    naming (ADR-0007), resolves entity IDs and unique IDs against Home Assistant's
+    native registries, and supplies structured device and entity payloads to setup.
     """
 
-    def __init__(self, hass, flow_data):
+    def __init__(self, hass: HomeAssistant, flow_data: dict[str, Any], entry_id: str | None = None):
         self._hass = hass
         self._group_name = flow_data[ATTR_GROUP_NAME]
         self._file_name = flow_data[ATTR_FILE_NAME]
+        self._entry_id = entry_id
 
-        self._meta_data = {}
-        self._orphaned_entities = {}
-        self._devices = []
-        self._entities = {}
+        self._meta_data: dict[str, Any] = {}
+        self._orphaned_entities: dict[str, Any] = {}
+        self._devices: list[dict[str, Any]] = []
+        self._entities: dict[str, Any] = {}
+        self._simulations: list[dict[str, Any]] = []
 
     async def async_load(self):
         meta_data = await _load_meta_data(self._hass, self._group_name)
-        devices = await _load_user_data(self._file_name)
+        devices, simulations = await _load_user_data(self._hass, self._file_name)
+        self._simulations = simulations
         changed = False
 
         _LOGGER.debug(f"loaded-meta-data={meta_data}")
         _LOGGER.debug(f"loaded-devices={devices}")
+
+        # Check Home Assistant native registries for existing devices/entities
+        import homeassistant.helpers.device_registry as dr
+        import homeassistant.helpers.entity_registry as er
+
+        dev_reg = dr.async_get(self._hass)
+        ent_reg = er.async_get(self._hass)
+
+        existing_devs = []
+        existing_ents = []
+        if self._entry_id:
+            existing_devs = dr.async_entries_for_config_entry(dev_reg, self._entry_id)
+            existing_ents = er.async_entries_for_config_entry(ent_reg, self._entry_id)
 
         # Let's fix up the devices/entities
         for device_name, entities in devices.items():
@@ -301,61 +335,133 @@ class BlendedCfg(object):
                 CONF_NAME: _make_name(device_name)
             })
 
+            clean_device_name = _make_name(device_name)
+
+            # Match existing device in registry by identifier
+            matched_dev = None
+            for d in existing_devs:
+                if any(ident == (COMPONENT_DOMAIN, device_name) for ident in d.identifiers):
+                    matched_dev = d
+                    break
+
+            dev_entities = (
+                [e for e in existing_ents if e.device_id == matched_dev.id]
+                if matched_dev
+                else []
+            )
+
             for entity in entities:
 
                 platform = entity.pop(CONF_PLATFORM)
                 device_class = entity.get(CONF_CLASS, None)
+                raw_name = entity.get(CONF_NAME, None)
 
-                # Figure out the name. We use the one provided and if that isn't
-                # there the device name and, optionally, the class.
-                name = entity.get(CONF_NAME, None)
-                if name is None:
-                    name = f"{device_name} {_make_suffix(platform, device_class)}"
+                # Determine if this is the primary entity or a sub-entity
+                is_primary = False
+                sub_name = None
+                if raw_name is None or raw_name == "":
+                    is_primary = True
+                else:
+                    clean_raw = _make_name(raw_name).strip()
+                    norm_dev = clean_device_name.strip().lower()
+                    if clean_raw.lower() == norm_dev:
+                        is_primary = True
+                    elif clean_raw.lower().startswith(norm_dev):
+                        stripped = clean_raw[len(clean_device_name):].lstrip(" -_:")
+                        if stripped:
+                            sub_name = stripped
+                        else:
+                            is_primary = True
+                    else:
+                        sub_name = clean_raw
 
-                # Look up unique id for this device. If not there this is a new
-                # device.
-                unique_id = meta_data.get(name, {}).get(ATTR_UNIQUE_ID, None)
+                # 1. Match from existing Home Assistant entity_registry
+                matched_ent = None
+                for e in dev_entities:
+                    if e.domain == platform:
+                        if is_primary:
+                            if e.original_name is None or e.original_name == clean_device_name or e.original_name == raw_name:
+                                matched_ent = e
+                                break
+                        else:
+                            if e.original_name == sub_name or e.original_name == f"{clean_device_name} {sub_name}" or e.original_name == raw_name:
+                                matched_ent = e
+                                break
+
+                unique_id = None
+                entity_id = None
+                found_key = None
+
+                if matched_ent:
+                    unique_id = matched_ent.unique_id
+                    entity_id = matched_ent.entity_id
+                    found_key = f"{device_name} {sub_name}" if not is_primary else device_name
+
+                # 2. Fall back to meta_data candidate keys (e.g. from virtual.meta.json)
                 if unique_id is None:
-                    _LOGGER.debug(f"creating {name}")
-                    unique_id = _make_unique_id()
-                    meta_data.update({name: {
+                    if is_primary:
+                        candidates = [
+                            device_name,
+                            clean_device_name,
+                            f"{device_name} {_make_suffix(platform, device_class)}",
+                            f"{clean_device_name} {_make_suffix(platform, device_class)}",
+                            raw_name,
+                        ]
+                    else:
+                        candidates = [
+                            f"{device_name} {sub_name}",
+                            f"{clean_device_name} {sub_name}",
+                            raw_name,
+                            sub_name,
+                            f"{device_name}_{sub_name}",
+                        ]
+
+                    for candidate in candidates:
+                        if candidate and candidate in meta_data:
+                            meta_entry = meta_data[candidate]
+                            found_key = candidate
+                            unique_id = meta_entry.get(ATTR_UNIQUE_ID)
+                            entity_id = meta_entry.get(ATTR_ENTITY_ID)
+                            break
+
+                # 3. For new entities: generate deterministic unique_id & entity_id
+                if unique_id is None:
+                    if is_primary:
+                        found_key = device_name
+                        dev_slug = slugify(clean_device_name)
+                        unique_id = f"{dev_slug}.{COMPONENT_DOMAIN}"
+                        entity_id = _make_entity_id(platform, device_name)
+                    else:
+                        found_key = f"{clean_device_name} {sub_name}"
+                        dev_slug = slugify(clean_device_name)
+                        sub_slug = slugify(sub_name)
+                        unique_id = f"{dev_slug}_{sub_slug}.{COMPONENT_DOMAIN}"
+                        if device_name.startswith("+"):
+                            entity_id = f"{platform}.{COMPONENT_DOMAIN}_{dev_slug}_{sub_slug}"
+                        else:
+                            entity_id = f"{platform}.{dev_slug}_{sub_slug}"
+
+                if found_key in meta_data:
+                    self._meta_data[found_key] = meta_data.pop(found_key)
+                else:
+                    self._meta_data[found_key] = {
                         ATTR_UNIQUE_ID: unique_id,
-                        ATTR_ENTITY_ID: _make_entity_id(platform, name),
-                        ATTR_DEVICE_ID: device_name
-                    }})
-                    changed = True
+                        ATTR_ENTITY_ID: entity_id,
+                        ATTR_DEVICE_ID: device_name,
+                    }
 
-                # Now copy over the entity id of the device. Not having this is a
-                # bug.
-                entity_id = meta_data.get(name, {}).get(ATTR_ENTITY_ID, None)
-                if entity_id is None:
-                    _LOGGER.info(f"problem creating {name}, no entity id")
-                    continue
-
-                # Add device entry
-                if meta_data.get(name, {}).get(ATTR_DEVICE_ID, None) is None:
-                    _LOGGER.info(f"problem creating {name}, no device id")
-                    meta_data[name][ATTR_DEVICE_ID] = device_name
-                    changed = True
-
-                # Update the entity.
+                # Update the entity. Primary entity passes CONF_NAME: None
                 entity.update({
-                    CONF_NAME: _make_name(name),
+                    CONF_NAME: sub_name if not is_primary else None,
                     ATTR_ENTITY_ID: entity_id,
                     ATTR_UNIQUE_ID: unique_id,
-                    ATTR_DEVICE_ID: device_name
+                    ATTR_DEVICE_ID: device_name,
                 })
                 _LOGGER.debug(f"added entity {platform}/{entity}")
 
-                # Now store in the correct place. Move off temporary meta
-                # data list.
-                # _LOGGER.debug(f"entities={self._entities}")
                 if platform not in self._entities:
                     self._entities[platform] = []
                 self._entities[platform].append(entity)
-                self._meta_data.update({
-                    name: meta_data.pop(name)
-                })
 
         # Create orphaned list. If we have anything here we need to update
         # the saved meta data.
@@ -403,13 +509,21 @@ class BlendedCfg(object):
     def switch_config(self):
         return self._entities.get(Platform.SWITCH, [])
 
+    @property
+    def siren_config(self):
+        return self._entities.get(Platform.SIREN, [])
 
-class UpgradeCfg(object):
+    @property
+    def simulations(self) -> list[dict[str, Any]]:
+        return self._simulations
+
+
+class UpgradeCfg:
     """Read in the old YAML config and convert it to the new format.
     """
 
     @staticmethod
-    async def async_import_yaml(hass, config):
+    async def async_import_yaml(hass: HomeAssistant, config: dict[str, Any]):
         """ Take the current virtual config and make the new yaml file.
 
         Virtual needs a lot of fine tuning so rather than get rid of the
@@ -423,7 +537,7 @@ class UpgradeCfg(object):
         # Add in the easily formatted devices.
         for platform in [Platform.BINARY_SENSOR, Platform.SENSOR,
                          Platform.FAN, Platform.LIGHT,
-                         Platform.LOCK, Platform.SWITCH]:
+                         Platform.LOCK, Platform.SIREN, Platform.SWITCH]:
             devices = _parse_old_config(devices, config.get(platform, []), str(platform))
 
         # Device tracker is awkward, we have to split it out and fake looking
@@ -459,12 +573,12 @@ class UpgradeCfg(object):
 
         _LOGGER.debug(f"devices-meta-data={devices_meta_data}")
 
-        await _save_user_data(default_config_file(hass), devices)
+        await _save_user_data(hass, default_config_file(hass), devices)
         await _save_meta_data(hass, IMPORTED_GROUP_NAME, devices_meta_data)
 
     @staticmethod
-    def create_flow_data(hass, _config):
-        """ Take the current aarlo config and make the new flow configuration.
+    def create_flow_data(hass: HomeAssistant, _config: dict[str, Any]) -> dict[str, Any]:
+        """ Take the current virtual config and make the new flow configuration.
         """
         _LOGGER.debug(f"new-config-file={default_config_file(hass)}")
         _LOGGER.debug(f"new-meta-file={default_meta_file(hass)}")

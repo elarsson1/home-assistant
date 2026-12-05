@@ -5,8 +5,9 @@
     "@twrecked"
   ],
   "config_flow": true,
-  "documentation": "https://github.com/twrecked/hass-virtual/blob/master/README.md",
+  "dependencies": ["webhook"],
+  "documentation": "https://github.com/twrecked/hass-virtual/blob/main/README.md",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/twrecked/hass-virtual/issues",
-  "version": "0.9.5"
+  "version": "0.10.0"
 }

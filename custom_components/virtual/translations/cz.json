@@ -16,6 +16,17 @@
       }
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Editor Virtuálních Zařízení",
+        "description": "Kliknutím na odkaz níže otevřete vizuální editor pro **{group_name}** v nové záložce:\n\n[**Otevřít Editor Virtuálních Zařízení**]({builder_url})\n\nSoubor: `{file_name}`\n\nPo dokončení úprav klikněte v editoru na **Uložit a vrátit se**, a poté klikněte na **Odeslat** pro zavření tohoto dialogu.",
+        "data": {
+          "editor_url": "URL Editoru"
+        }
+      }
+    }
+  },
   "services": {
     "turn_on": {
       "name": "Zapnout",
@@ -24,6 +35,10 @@
         "entity_id": {
           "name": "Id Entity",
           "description": "Názvy entit, které se mají nastavit"
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Optional duration in seconds before resetting to off."
         }
       }
     },
@@ -67,7 +82,7 @@
       "fields": {
         "value": {
           "name": "Hodnota",
-          "description": "Je entita dostupná.."
+          "description": "Je entita dostupná."
         }
       }
     },
@@ -78,6 +93,156 @@
         "location": {
           "name": "Pozice",
           "description": "Kam přesunout sledovač zařízení."
+        },
+        "gps": {
+          "name": "GPS",
+          "description": "Na jaké souřadnice přesunout sledovač zařízení."
+        },
+        "gps_accuracy": {
+          "name": "Přesnost GPS",
+          "description": "Přesnost souřadnic GPS."
+        }
+      }
+    },
+    "set_current_temperature": {
+      "name": "Nastavit aktuální teplotu",
+      "description": "Nastavit aktuální teplotu virtuální klimatizace.",
+      "fields": {
+        "entity_id": {
+          "name": "Id Entity",
+          "description": "Názvy entit, které se mají nastavit"
+        },
+        "temperature": {
+          "name": "Teplota",
+          "description": "Aktuální teplota okolí."
+        }
+      }
+    },
+    "set_image_url": {
+      "name": "Nastavit URL obrázku",
+      "description": "Nastavit URL obrázku nebo lokální cestu pro virtuální kameru.",
+      "fields": {
+        "entity_id": {
+          "name": "Id Entity",
+          "description": "Názvy entit, které se mají nastavit"
+        },
+        "image_url": {
+          "name": "Image URL",
+          "description": "URL nebo lokální cesta ke snímku kamery."
+        }
+      }
+    },
+    "set_stream_url": {
+      "name": "Nastavit URL streamu",
+      "description": "Nastavit URL streamu pro virtuální kameru.",
+      "fields": {
+        "entity_id": {
+          "name": "Id Entity",
+          "description": "Názvy entit, které se mají nastavit"
+        },
+        "stream_url": {
+          "name": "Stream URL",
+          "description": "URL HLS, RTSP nebo HTTP streamu pro kameru."
+        }
+      }
+    },
+    "set_load": {
+      "name": "Nastavit simulovanou zátěž",
+      "description": "Nastaví stav zátěže nebo spotřebu simulovaného senzoru příkonu.",
+      "fields": {
+        "entity_id": {
+          "name": "Id Entity",
+          "description": "Názvy entit, které se mají nastavit"
+        },
+        "state": {
+          "name": "Stav zátěže",
+          "description": "Provozní stav spotřebiče (active, standby, off nebo auto)."
+        },
+        "power": {
+          "name": "Příkon",
+          "description": "Volitelný přepis příkonu ve Wattech."
+        }
+      }
+    },
+    "run_cycle": {
+      "name": "Spustit cyklus zátěže",
+      "description": "Spustí aktivní cyklus spotřebiče na zadanou dobu.",
+      "fields": {
+        "entity_id": {
+          "name": "Id Entity",
+          "description": "Názvy entit, které se mají nastavit"
+        },
+        "duration": {
+          "name": "Doba trvání",
+          "description": "Doba trvání cyklu v sekundách."
+        }
+      }
+    },
+    "set_sim_speed": {
+      "name": "Set Simulation Speed",
+      "description": "Adjust the simulation speed multiplier for virtual climate thermal modeling.",
+      "fields": {
+        "entity_id": {
+          "name": "Id Entity",
+          "description": "Názvy entit, které se mají nastavit"
+        },
+        "speed": {
+          "name": "Speed Multiplier",
+          "description": "Simulation acceleration multiplier (e.g. 1.0 for real-time, 10.0 for 10x)."
+        }
+      }
+    },
+    "set_light": {
+      "name": "Set Light",
+      "description": "Set brightness, color, or color temperature without changing on/off state.",
+      "fields": {
+        "entity_id": {
+          "name": "Id Entity",
+          "description": "Názvy entit, které se mají nastavit"
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Brightness level (0-255)."
+        },
+        "hs_color": {
+          "name": "Hue / Saturation Color",
+          "description": "Color as [hue, saturation]."
+        },
+        "color_temp_kelvin": {
+          "name": "Color Temperature (Kelvin)",
+          "description": "Color temperature in Kelvin."
+        },
+        "effect": {
+          "name": "Effect",
+          "description": "Light effect name."
+        }
+      }
+    },
+    "set_battery_soc": {
+      "name": "Set Battery State of Charge",
+      "description": "Set battery SoC percentage for solar inverter simulation.",
+      "fields": {
+        "value": {
+          "name": "Battery SoC (%)",
+          "description": "Target battery State of Charge percentage (0-100%)."
+        },
+        "name": {
+          "name": "Simulation Name",
+          "description": "Optional simulation name to target."
+        }
+      }
+    },
+    "set_solar_power": {
+      "name": "Set Solar Power",
+      "description": "Set solar output in Watts, or auto.",
+      "fields": {
+        "value": {
+          "name": "Solar Power (W)",
+          "description": "Solar output in Watts, or auto."
+        },
+        "name": {
+          "name": "Simulation Name",
+          "description": "Optional simulation name to target."
         }
       }
     }

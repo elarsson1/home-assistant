@@ -16,6 +16,17 @@
       }
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Editor virtuálnych zariadení",
+        "description": "Kliknutím na odkaz nižšie otvorte vizuálny editor pre **{group_name}** v novej záložke:\n\n[**Otvoriť Editor virtuálnych zariadení**]({builder_url})\n\nSúbor: `{file_name}`\n\nPo dokončení úprav kliknite v editore na **Uložiť a vrátiť sa**, a potom kliknite na **Odoslať** pre zatvorenie tohto dialógu.",
+        "data": {
+          "editor_url": "URL Editora"
+        }
+      }
+    }
+  },
   "services": {
     "turn_on": {
       "name": "Zapnúť",
@@ -24,6 +35,10 @@
         "entity_id": {
           "name": "Id entity",
           "description": "Názvy entít, ktoré sa majú nastaviť"
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Optional duration in seconds before resetting to off."
         }
       }
     },
@@ -67,7 +82,7 @@
       "fields": {
         "value": {
           "name": "Hodnota",
-          "description": "Je subjekt dostupný.."
+          "description": "Je subjekt dostupný."
         }
       }
     },
@@ -86,6 +101,148 @@
         "gps_accuracy": {
           "name": "GPS presnosť",
           "description": "Presnosť súradníc GPS."
+        }
+      }
+    },
+    "set_current_temperature": {
+      "name": "Nastaviť aktuálnu teplotu",
+      "description": "Nastaviť aktuálnu teplotu virtuálnej klimatizácie.",
+      "fields": {
+        "entity_id": {
+          "name": "Id entity",
+          "description": "Názvy entít, ktoré sa majú nastaviť"
+        },
+        "temperature": {
+          "name": "Teplota",
+          "description": "Aktuálna teplota okolia."
+        }
+      }
+    },
+    "set_image_url": {
+      "name": "Nastaviť URL obrázka",
+      "description": "Nastaviť URL obrázka alebo lokálnu cestu pre virtuálnu kameru.",
+      "fields": {
+        "entity_id": {
+          "name": "Id entity",
+          "description": "Názvy entít, ktoré sa majú nastaviť"
+        },
+        "image_url": {
+          "name": "Image URL",
+          "description": "URL alebo lokálna cesta k snímke kamery."
+        }
+      }
+    },
+    "set_stream_url": {
+      "name": "Nastaviť URL streamu",
+      "description": "Nastaviť URL streamu pre virtuálnu kameru.",
+      "fields": {
+        "entity_id": {
+          "name": "Id entity",
+          "description": "Názvy entít, ktoré sa majú nastaviť"
+        },
+        "stream_url": {
+          "name": "Stream URL",
+          "description": "URL HLS, RTSP alebo HTTP streamu pre kameru."
+        }
+      }
+    },
+    "set_load": {
+      "name": "Nastaviť simulovanú záťaž",
+      "description": "Nastaví stav záťaže alebo spotrebu simulovaného snímača príkonu.",
+      "fields": {
+        "entity_id": {
+          "name": "Id entity",
+          "description": "Názvy entít, ktoré sa majú nastaviť"
+        },
+        "state": {
+          "name": "Stav záťaže",
+          "description": "Prevádzkový stav spotrebiča (active, standby, off alebo auto)."
+        },
+        "power": {
+          "name": "Príkon",
+          "description": "Voliteľný prepis príkonu vo Wattoch."
+        }
+      }
+    },
+    "run_cycle": {
+      "name": "Spustiť cyklus záťaže",
+      "description": "Spustí aktívny cyklus spotrebiča na zadaný čas.",
+      "fields": {
+        "entity_id": {
+          "name": "Id entity",
+          "description": "Názvy entít, ktoré sa majú nastaviť"
+        },
+        "duration": {
+          "name": "Doba trvania",
+          "description": "Doba trvania cyklu v sekundách."
+        }
+      }
+    },
+    "set_sim_speed": {
+      "name": "Set Simulation Speed",
+      "description": "Adjust the simulation speed multiplier for virtual climate thermal modeling.",
+      "fields": {
+        "entity_id": {
+          "name": "Id entity",
+          "description": "Názvy entít, ktoré sa majú nastaviť"
+        },
+        "speed": {
+          "name": "Speed Multiplier",
+          "description": "Simulation acceleration multiplier (e.g. 1.0 for real-time, 10.0 for 10x)."
+        }
+      }
+    },
+    "set_light": {
+      "name": "Set Light",
+      "description": "Set brightness, color, or color temperature without changing on/off state.",
+      "fields": {
+        "entity_id": {
+          "name": "Id entity",
+          "description": "Názvy entít, ktoré sa majú nastaviť"
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Brightness level (0-255)."
+        },
+        "hs_color": {
+          "name": "Hue / Saturation Color",
+          "description": "Color as [hue, saturation]."
+        },
+        "color_temp_kelvin": {
+          "name": "Color Temperature (Kelvin)",
+          "description": "Color temperature in Kelvin."
+        },
+        "effect": {
+          "name": "Effect",
+          "description": "Light effect name."
+        }
+      }
+    },
+    "set_battery_soc": {
+      "name": "Set Battery State of Charge",
+      "description": "Set battery SoC percentage for solar inverter simulation.",
+      "fields": {
+        "value": {
+          "name": "Battery SoC (%)",
+          "description": "Target battery State of Charge percentage (0-100%)."
+        },
+        "name": {
+          "name": "Simulation Name",
+          "description": "Optional simulation name to target."
+        }
+      }
+    },
+    "set_solar_power": {
+      "name": "Set Solar Power",
+      "description": "Set solar output in Watts, or auto.",
+      "fields": {
+        "value": {
+          "name": "Solar Power (W)",
+          "description": "Solar output in Watts, or auto."
+        },
+        "name": {
+          "name": "Simulation Name",
+          "description": "Optional simulation name to target."
         }
       }
     }

@@ -16,6 +16,17 @@
       }
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Virtual Device Editor",
+        "description": "Click the link below to open the visual device editor for **{group_name}** in a new tab:\n\n[**Open Virtual Device Editor**]({builder_url})\n\nConfiguration file: `{file_name}`\n\nWhen done, click **Save & Return** in the editor, then click **Submit** below to close this dialog.",
+        "data": {
+          "editor_url": "Editor URL"
+        }
+      }
+    }
+  },
   "services": {
     "turn_on": {
       "name": "Turn On",
@@ -24,6 +35,10 @@
         "entity_id": {
           "name": "Entity Id",
           "description": "Name(s) of entities to set"
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Optional duration in seconds before resetting to off."
         }
       }
     },
@@ -67,7 +82,7 @@
       "fields": {
         "value": {
           "name": "Value",
-          "description": "Is the entity available.."
+          "description": "Is the entity available."
         }
       }
     },
@@ -86,6 +101,148 @@
         "gps_accuracy": {
           "name": "GPS accuracy",
           "description": "Accuracy of the GPS coordinates."
+        }
+      }
+    },
+    "set_current_temperature": {
+      "name": "Set Current Temperature",
+      "description": "Set the current ambient temperature of a virtual climate entity.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity Id",
+          "description": "Name(s) of climate entities to set"
+        },
+        "temperature": {
+          "name": "Temperature",
+          "description": "The current ambient temperature."
+        }
+      }
+    },
+    "set_image_url": {
+      "name": "Set Image URL",
+      "description": "Set the image URL or local file path for a virtual camera.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity Id",
+          "description": "Name(s) of entities to set"
+        },
+        "image_url": {
+          "name": "Image URL",
+          "description": "URL or local file path to the camera snapshot image."
+        }
+      }
+    },
+    "set_stream_url": {
+      "name": "Set Stream URL",
+      "description": "Set the stream URL for a virtual camera.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity Id",
+          "description": "Name(s) of entities to set"
+        },
+        "stream_url": {
+          "name": "Stream URL",
+          "description": "HLS, RTSP, or HTTP stream URL for the camera."
+        }
+      }
+    },
+    "set_load": {
+      "name": "Set Simulated Load",
+      "description": "Set the load state or power consumption of a simulated appliance power sensor.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity Id",
+          "description": "Name(s) of entities to set"
+        },
+        "state": {
+          "name": "Load State",
+          "description": "Appliance operating state (active, standby, off, or auto)."
+        },
+        "power": {
+          "name": "Power",
+          "description": "Optional power wattage override."
+        }
+      }
+    },
+    "run_cycle": {
+      "name": "Run Load Cycle",
+      "description": "Trigger an active appliance cycle for a specified duration.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity Id",
+          "description": "Name(s) of entities to set"
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Cycle duration in seconds."
+        }
+      }
+    },
+    "set_sim_speed": {
+      "name": "Set Simulation Speed",
+      "description": "Adjust the simulation speed multiplier for virtual climate thermal modeling.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity Id",
+          "description": "Name(s) of entities to set"
+        },
+        "speed": {
+          "name": "Speed Multiplier",
+          "description": "Simulation acceleration multiplier (e.g. 1.0 for real-time, 10.0 for 10x)."
+        }
+      }
+    },
+    "set_light": {
+      "name": "Set Light",
+      "description": "Set brightness, color, or color temperature without changing on/off state.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity Id",
+          "description": "Name(s) of entities to set"
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Brightness level (0-255)."
+        },
+        "hs_color": {
+          "name": "Hue / Saturation Color",
+          "description": "Color as [hue, saturation]."
+        },
+        "color_temp_kelvin": {
+          "name": "Color Temperature (Kelvin)",
+          "description": "Color temperature in Kelvin."
+        },
+        "effect": {
+          "name": "Effect",
+          "description": "Light effect name."
+        }
+      }
+    },
+    "set_battery_soc": {
+      "name": "Set Battery State of Charge",
+      "description": "Set battery SoC percentage for solar inverter simulation.",
+      "fields": {
+        "value": {
+          "name": "Battery SoC (%)",
+          "description": "Target battery State of Charge percentage (0-100%)."
+        },
+        "name": {
+          "name": "Simulation Name",
+          "description": "Optional simulation name to target."
+        }
+      }
+    },
+    "set_solar_power": {
+      "name": "Set Solar Power",
+      "description": "Set solar output in Watts, or auto.",
+      "fields": {
+        "value": {
+          "name": "Solar Power (W)",
+          "description": "Solar output in Watts, or auto."
+        },
+        "name": {
+          "name": "Simulation Name",
+          "description": "Optional simulation name to target."
         }
       }
     }
