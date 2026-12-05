@@ -4,9 +4,20 @@ Reference for pulling real-world data from Home Assistant to replay through
 the simulation in `tools/heat_stage_sim/simulator.py` and tune the RoomModel
 and controller parameters.
 
-Written against controller v6.1 (installed 2026-11-29).  The house is
-unoccupied with the setpoint held at 65 °F, so outdoor weather drives all
-thermal variation — ideal for isolating the model's physical parameters.
+Written against controller v6.1 (deploy restart 2026-11-30 01:33 HA local
+time; 5.2 ran before that).  The house is unoccupied with the setpoint mostly
+held at 65 °F, so outdoor weather drives most thermal variation — ideal for
+isolating the model's physical parameters.  **Check the setpoint history
+anyway:** in the first pull the radiant, den and Mitsubishi setpoints went to
+70 °F together for 23.6 h (11-28 16:45) and 88 min (12-04 22:52), from a
+script or preset rather than the controller.
+
+HA runs in **America/New_York** (−05:00 in winter), not the laptop's zone.
+All times in these docs and in `field_eval.py` output are HA local time.
+
+The first pull and evaluation (week of 2026-11-28) are in
+`data/heat_stage/2026-11-28_2026-12-05/` and
+[heat_stage_controller_field_eval_2026-12-05.md](heat_stage_controller_field_eval_2026-12-05.md).
 
 
 ## 1. Entity inventory
@@ -57,10 +68,10 @@ outdoor input is meant to match what the controller saw.
 | `boiler_mode` | `sensor.boiler_ch1_ch1_unit1_operation_mode` | 0 = idle, 16 = space heating, 32 = DHW. **Authoritative** hardware state from the boiler. |
 | `boiler_supply` | `sensor.boiler_ch1_ch1_unit1_heating_supply_temp` | Supply loop temperature (°F). Very high update rate (~30 s during operation). |
 | `boiler_return` | `sensor.boiler_ch1_ch1_unit1_heating_return_temp` | Return loop temperature (°F). |
-| `boiler_power` | `sensor.boiler_ch1_ch1_heating_power` | Firing rate in kW. 0 = off, ~6.5 = low fire, ~90 = high fire (DHW). |
+| `boiler_power` | `sensor.boiler_ch1_ch1_heating_power` | Firing rate in **%** (unit `%`, device class `power_factor`, 0.5 steps), not kW. 0 = off, 6.5 = minimum fire (most space heating), up to ~96 (DHW). |
 | `boiler_gas` | `sensor.boiler_ch1_ch1_unit1_current_gas_use` | Instantaneous gas consumption (BTU/h). |
 | `boiler_gas_total` | `sensor.boiler_ch1_ch1_unit1_cumulative_gas_use` | Cumulative gas meter. |
-| `boiler_setpoint` | `sensor.boiler_ch1_ch1_heating_setpoint` | Heating loop setpoint as the boiler sees it. |
+| `boiler_setpoint` | `sensor.boiler_ch1_ch1_heating_setpoint` | Heating loop setpoint as the boiler sees it. Only two values in the first week: 180, then 155 °F from 2026-11-29 15:23. The actual supply follows the outdoor reset (about 121–123 °F at 46–50 °F outdoor). |
 | `boiler_outdoor` | `sensor.boiler_ch1_ch1_outdoor_temp` | Outdoor temp from the boiler's own sensor. |
 
 
@@ -79,8 +90,9 @@ fabricated fields look plausible but are unreliable.
 The boiler's `operation_mode` is also authoritative hardware state, but it
 serves both the living room and den radiant zones plus DHW.  Cross-reference
 it with `climate.living_room_radiant` hvac_action to isolate living room
-calls.  The den rarely calls during this test period (setpoint held low), so
-most mode=16 events are living room, but verify with the cross-reference.
+calls.  The den is **not** held low: it sits at 65 °F like the living room
+and called 136 times (about 8 h) in the first week, so always use the
+cross-reference.
 
 **Sensor to ignore:** `sensor.living_room_temperature` is a Philips Hue motion
 sensor temperature reading — inaccurate and unrelated to the heating system.
@@ -143,24 +155,67 @@ The learned offset (`input_number.hsc_living_room_hp_offset`) is typically
 
 ## 5. Pulling history from Home Assistant
 
-### API approach
+### Use sub-agents, and write the data to files
 
-Use the HA history API via the `home-assistant-admin` MCP server:
+**Do not pull history in the main conversation.** A week of these entities
+is 15,000+ rows, and every `ha_get_history` page lands in the context of
+whoever calls it.  Delegate the pull to sub-agents (Agent tool,
+`general-purpose`), split into groups of entities and launched in parallel,
+and have each one write CSVs into the repo.  The main conversation reads only
+their short reports and then analyses the files with a script
+(`tools/heat_stage_sim/field_eval.py`).  The grouping used for the first pull
+(about 2–3 minutes and 130–140k tokens per agent):
+
+1. High-frequency: AirGradient, outdoor real-time, outdoor 24 h average.
+2. Tekmar air/floor, MHK2 reading, `heat_today`, boiler mode.
+3. Climate entities with attributes: LR radiant, LR floor, Mitsubishi, den
+   radiant.
+4. Controller helpers (LR and den stage, integral, levels, offset, the two
+   datetimes, enabled), plus the HA log check.
+
+Brief each agent with:
+
+- **Read-only:** never call any service or change anything in HA.
+- **A fixed window.** Give explicit offsets, e.g.
+  `2026-11-28T00:00:00-05:00` → `2026-12-05T09:29:00-05:00`.  Do not use
+  `now`, or pages can shift between calls.  All agents should use the same
+  window.
+- **The output directory** `data/heat_stage/<start>_<end>/`, one
+  `<entity_id>.csv` per entity, and **only its own files.**  Agents share
+  the output directory, the scratchpad and the harness's `tool-results`
+  folder.  In the first pull, one agent's build script picked up every
+  persisted result in `tool-results/` and overwrote or deleted two sibling
+  CSVs, which then had to be rebuilt.  Tell agents to filter persisted
+  results by entity_id, to name their scripts uniquely (e.g. a per-agent
+  subfolder of the scratchpad), and to list files explicitly instead of
+  globbing `*.csv`.
+- **CSV schema:** `ts_utc,state` for sensors and helpers.  For climate
+  entities, `ts_utc,state,temperature,current_temperature,hvac_action,preset_mode`
+  using `last_updated` (attribute-only changes do not move `last_changed`),
+  with consecutive duplicate rows dropped.  Use ISO 8601 UTC with a `Z`.
+- **Verification:** row count = the API's `total_count`, sorted ascending,
+  no duplicates across pages.  The report should hold counts, ranges and
+  quirks, never data.
+
+### `ha_get_history` call
 
 ```
 ha_get_history(
-    entity_ids="<comma-separated list>",
-    start_time="<ISO datetime or lookback like '7d'>",
-    end_time="<ISO datetime or 'now'>",
-    minimal_response=true,       # omit attributes for sensor entities
-    significant_changes_only=true,
+    entity_ids="<entity_id>",            # one per call when paging (see below)
+    start_time="2026-11-28T00:00:00-05:00",
+    end_time="2026-12-05T09:29:00-05:00",
+    minimal_response=true,               # sensors/helpers
+    no_attributes=true,                  # sensors/helpers
+    fields=["entities"],                 # drop query_params/period blocks
+    significant_changes_only=false,
     order="asc",
-    limit=10000                  # raise for high-frequency entities
+    limit=1000,                          # hard cap: anything above fails VALIDATION_FAILED
+    offset=0
 )
 ```
 
-For climate entities where you need attribute history (setpoints,
-hvac_action), set `minimal_response=false`.
+For climate entities, where you need attribute history (setpoints,
+`hvac_action`), set `minimal_response=false` and leave out `no_attributes`.
 
 For daily summaries (how long in each state), use `summary=true`:
 
@@ -174,16 +229,102 @@ ha_get_history(
 
 ### Pagination
 
-High-frequency entities (AirGradient, boiler supply temp) will exceed the
-default limit of 100.  For a full week:
+- **`limit` is capped at 1000** (an earlier version of this doc said
+  10000; that fails validation before anything reaches HA).
+- Each entity in the response carries `total_count`, `offset`, `limit`,
+  `count`, `has_more` and `next_offset`, so the first page tells you how
+  many calls are needed.  Paging in `asc` order with a fixed end time was
+  stable, and overlapping pages matched exactly.
+- **`offset > 0` works only with a single entity_id.**  Several entities
+  can be combined only at offset 0.
+- Every call warns *"No ha_mcp_tools component answered, so the full history
+  window was downloaded"*.  The `ha_mcp_tools` custom component is not
+  installed, so paging happens client-side and every page re-downloads the
+  whole window.  This is slow but correct.
 
-- AirGradient: ~7,700 points (3,297 per 72 h)
-- Boiler supply temp: ~4,800 points (2,072 per 72 h)
-- Boiler mode: ~960 points (413 per 72 h)
-- HP offset: ~1,400 points (604 per 72 h)
+Row counts for 2026-11-28 00:00 → 12-05 09:29 (7.4 days,
+`significant_changes_only=false`):
 
-Set `limit=10000` and paginate with `offset` if `has_more` is true in the
-response.  Pull in ascending order so pagination is stable.
+| Entity | Rows | | Entity | Rows |
+|---|---|---|---|---|
+| AirGradient | 8,076 | | Mitsubishi (with attributes) | 6,751 |
+| Outdoor real-time | 1,304 | | LR radiant (with attributes) | 1,343 |
+| Outdoor 24 h average | 386 | | Den radiant | 395 |
+| Boiler mode | 1,270 | | LR floor climate | 137 |
+| hp_offset | 1,499 | | integral | 799 |
+| heat_today | 531 | | Tekmar air / floor | 162 / 71 |
+| MHK2 reading | 150 | | stage / hp_level | 31 / 36 |
+| Boiler supply / return | 5,385 / 4,155 | | Boiler firing / setpoint / outdoor | 1,825 / 18 / 280 |
+
+Most of the Mitsubishi's rows are changes to other attributes (rssi,
+runstate, fan); only 187 remain after keeping the setpoint, mode and action.
+
+### Getting results into files without retyping them
+
+A tool result above a size threshold is saved by the harness to
+`~/.claude/projects/<proj>/<session>/tool-results/*.txt` as one line of JSON,
+which python3 can parse directly.  Smaller results come back inline, and then
+the agent would have to retype the values.  The threshold was inconsistent:
+results up to about 48 KB came back inline, while 49.6 KB and larger were
+saved.  Rows are about 115–120 chars without attributes, about 250 with
+Tekmar attributes, and about 450 for the Mitsubishi.  So:
+
+- Use `limit=1000` pages.
+- For the last page, or for a small entity, request `offset=max(0,
+  total_count − 1000)` so the result is large enough to be saved, then
+  deduplicate by absolute index (offset + i).  Another way is to bundle
+  several small entities into one offset-0 call.
+- One offset-0 call with several entities and `limit=1000` returns every
+  entity's `total_count`, delivers small entities completely, and is large
+  enough to be saved: the five boiler entities took one such call plus
+  single-entity pages for the big ones.
+- If something still comes back inline, an agent can parse it from its own
+  transcript (`<session>/subagents/agent-*.jsonl`) instead of retyping it.
+
+### Response format quirks
+
+- Rows are in `data.entities[i].states[]` as `{state, last_updated,
+  last_changed[, attributes]}`.  Timestamps are ISO 8601 in HA local time
+  with an offset and microseconds (`2026-12-03T11:42:24.330817-05:00`).
+  Metadata includes `home_assistant_timezone`.
+- **The first row is a synthetic snapshot** at exactly `start_time` (no
+  microseconds, full attributes).  Treat it as the initial state, not a
+  change.  Entities created after `start_time` (e.g. `hp_level` and
+  `hp_last_change`, created at the 6.1 deploy) have no snapshot and come with
+  the warning "Recorded states start after start_time".
+- States are strings and their formats differ: Tekmar values are `"65.0"`,
+  MHK2 values are `"65"`, boiler mode is `"0"`, `"16"` or `"32"`.
+  `unavailable` blips of 15 s to 2 min appear around HA restarts and Tekmar
+  reconnects.  Keep them in the CSV and skip them in analysis.
+- `minimal_response` does **not** strip attributes from `input_datetime`
+  rows.  Each HA restart writes an extra same-state row whose `timestamp`
+  attribute changes from float to int.  Use `input_select` for stage
+  transitions, not `stage_since`.
+- `input_select.hsc_*_stage`'s `options` attribute in history is stale
+  (it lacks release and taper).  The states themselves are correct.
+- `hp_last_change` was set to 2026-11-26 00:00 at creation and stayed
+  there until the first heat pump write.
+- `heat_today` steps in 0.1 h and resets between 15 s and 2 min after local
+  midnight.  When taking daily maxima, ignore the first minutes after
+  midnight.
+- Long gaps in the outdoor series are unchanged values, not outages (HA
+  records only changes).  Forward-fill them.
+- **All Navien entities go `unavailable` together for about 15 s every day
+  at about 02:00 local** and then re-report.  The re-report makes
+  slow entities such as the boiler setpoint look as if they changed daily.
+- The boiler's supply − return difference is only 0.4–2 °F at 6.5% minimum
+  fire.  It cannot measure the heat delivered to the slab.
+- No solar radiation, UV or illuminance entity exists for the GW3000B among
+  the enabled entities.  `ha_search include_disabled=true` cannot see
+  disabled ones without `ha_mcp_tools`.
+
+### HA logs
+
+`ha_get_logs` with `source="system"` covers only the time since the last
+restart, and the structured / time-window modes need the missing
+`ha_mcp_tools` component.  For a week, use `source="system_service"`,
+`slug="core"`, `hours_back=<n>` with `search` (case-sensitive, limit at most
+500, newest first).  Restarts show up as loader warnings.
 
 ### Time alignment
 
@@ -200,10 +341,9 @@ change, boiler ~30 s during operation).  For the simulation replay:
 
 ### Recommended comparison window
 
-After a week of v6.1 operating (data available from ~2026-11-30 onward):
-
-- Pull `start_time="2026-11-30T00:00:00"` to `end_time="2026-12-07T00:00:00"`
-  (or whenever the comparison session starts).
+v6.1 data is available from the deploy restart at 2026-11-30 01:33 HA local
+time onward; pull from a day or two earlier to have 5.2 to compare against,
+and pass the deploy time to `field_eval.py --split`.
 - Look for periods with significant outdoor temperature swings — these stress
   the model's thermal coupling and capacity parameters.
 - A constant 65 °F setpoint with the house unoccupied means no occupancy
@@ -212,6 +352,13 @@ After a week of v6.1 operating (data available from ~2026-11-30 onward):
 
 
 ## 6. RoomModel parameters to tune
+
+First calibration (week of 2026-11-28):
+[heat_stage_sim_calibration_2026-12-05.md](heat_stage_sim_calibration_2026-12-05.md),
+using `tools/heat_stage_sim/calibrate_room.py`.  In short: the floor time
+constant, the steady-state floor ratio, the supply curve and the cycle
+length hold; `SUPPLY_TO_FLOOR` is about 40% low; and the room needs a
+building-mass node.
 
 The RoomModel in `tools/heat_stage_sim/simulator.py` (line 561+) has these
 physical parameters to calibrate against real data:
@@ -258,7 +405,8 @@ LR radiant calling = (boiler_mode == 16) AND (climate.living_room_radiant hvac_a
 
 Mode 32 is always DHW (short bursts, ~35 s each in the 72 h sample).  Mode 16
 during periods when `climate.living_room_radiant` shows "off" is likely the
-den zone — verify against `climate.den_radiant` if needed.
+den zone — verify against `climate.den_radiant` (its `hvac_action` is
+authoritative like the living room's; pull it with the climate group).
 
 The boiler's supply and return temps during confirmed LR calls give the actual
 heat delivery to the living room slab, which is the most direct input for

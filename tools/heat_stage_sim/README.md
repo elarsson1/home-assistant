@@ -51,4 +51,14 @@ When the package logic changes, change `HeatStageController.run()` to match; it 
 
 ## What the model is and is not
 
-The controller part is exact. The room part is a two-node model (floor and room air) with the tekmar's proportional air loop, its floor loop as observed, the Navien outdoor reset and boost, and a heat pump on its own thermostat. Its constants are tuned to the observations in the design doc, not fitted to logged data, so timings are approximate. It has no wall mass, does not model the extra swing seen at the tekmar's own sensor, and does not simulate the Den. The model's assumptions are listed in the scenarios doc under "How the simulation works".
+The controller part is exact. The room part is a three-node model with:
+- floor, room air and building mass
+- the tekmar's proportional air loop and its floor loop as observed
+- the Navien outdoor reset and boost
+- a heat pump on its own thermostat
+
+On 2026-12-05 it was calibrated against a week of field data: `SUPPLY_TO_FLOOR` went from 0.7 to 0.95, and the mass node was added (see `docs/heat_stage_sim_calibration_2026-12-05.md`). The calibration is based on mild weather and a single heat-pump event, so timings are still approximate. It does not model the extra swing seen at the tekmar's own sensor, and it does not simulate the Den.
+
+`heat_pump_model=UNCALIBRATED_MODEL` (from `simulator`) runs the earlier two-node model, row for row as before.
+
+`field_eval.py` summarizes pulled HA history. `calibrate_room.py` fits the room model to it. The retrieval itself is described in `docs/heat_stage_data_sources.md`. The model's assumptions are listed in the scenarios doc under "How the simulation works".

@@ -2,6 +2,8 @@
 
 Companion to [heat_stage_controller_design.md](heat_stage_controller_design.md). Written 2026-11-27, updated for revisions 5.1 and 5.2 on 2026-11-28. Updated for revision 6.1 on 2026-11-30: the scenarios, their charts and the steady-state runs show revision 6.1 with the realistic heat pump head (below), and the revision-against-revision sections keep the revisions and the plain head they were written with. Revision 6.1 changes only how the controller runs the heat pump, and adds a taper stage after assist; its winter scenarios are in the section "Revision 6.1: the heat pump in assist", and its full comparison is in the design doc, section 12.
 
+**Model note (2026-12-05):** the numbers and charts in this document come from the room model *before* its calibration against field data. The simulator now has a building-mass node and a larger `SUPPLY_TO_FLOOR` ([heat_stage_sim_calibration_2026-12-05.md](heat_stage_sim_calibration_2026-12-05.md), section 5, has the before/after comparison). This document will be regenerated once the colder week has refined the model. `heat_pump_model=UNCALIBRATED_MODEL` reproduces the numbers below.
+
 Every number and chart here comes from a simulation: the package's logic ported line by line to Python and run against a two-node room and floor model of the Living Room tuned to the observations in the design doc. The simulator and the script that regenerates every chart live in [`tools/heat_stage_sim/`](../tools/heat_stage_sim/). Read the results as behavior, not as forecasts.
 
 ## Summary
@@ -452,6 +454,8 @@ The controller is the package's automation (steps 3 to 8) ported line by line to
 
     C_floor dT_floor/dt = Q_floor - H (T_floor - T_room)
     C_room  dT_room/dt  = H (T_floor - T_room) - (T_room - T_outdoor) + Q_heat_pump + Q_gains
+
+(as used for the results in this document; since 2026-12-05 the room also exchanges heat with a building-mass node, see the model note at the top)
 
 | Part | Model | Matched to |
 | --- | --- | --- |
