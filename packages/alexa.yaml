@@ -1,0 +1,31 @@
+# =============================================================================
+# Alexa - PACKAGE
+#
+# Reloads the Alexa Media Player integration after startup.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+script:
+  # Restart Alexa Media integration
+  reload_alexa_media:
+    alias: "Reload Alexa Media"
+    mode: single
+    sequence:
+      - service: homeassistant.reload_config_entry
+        data:
+          entry_id: 856ca8c7bcfb893e40769785ce5a4229
+
+automation:
+  # reload alexa media after HA startup
+  - id: ReloadAlexaMediaOnStartup
+    alias: "Reload Alexa Media on Startup"
+    description: Reload the Alexa Media Player integration on startup to work around bug
+    mode: single
+    trigger:
+      - platform: homeassistant
+        event: start
+    action:
+      - delay: 60
+      - service: script.reload_alexa_media

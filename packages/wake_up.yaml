@@ -1,0 +1,185 @@
+# =============================================================================
+# Wake up - PACKAGE
+#
+# Smart wake-up for the master bedroom and guest room, triggered by the
+# Alexa alarm through virtual lights (defined in virtual.yaml).
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+script:
+  # wake up script
+  wake_up:
+    alias: Wake Up
+    description: Pre-Alarm Wake Up Routine
+    mode: parallel
+    fields:
+      warmer:
+        description: "Towel warmer for Bedroom"
+        example: "guest_bath_towel_warmer"
+      hvac:
+        description: "HVAC Zone"
+        example: master_bedroom
+    sequence:
+      # activate towel warmer
+      - service: switch.turn_on
+        continue_on_error: true
+        data:
+          entity_id: "switch.{{ warmer }}"
+      # set HVAC mode for common area
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_controller_common_area_preset
+          option: Day
+      # set HVAC pre-wake mode for bedroom
+      - service: input_select.select_option
+        data:
+          entity_id: "input_select.hvac_controller_{{ hvac }}_preset"
+          option: PreWake
+      # wait one hour
+      - delay: "01:00:00"
+      # disarm alarm
+      - service: script.turn_on
+        target:
+          entity_id: script.alarm_disarm
+      # wait one hours
+      - delay: "01:00:00"
+      # switch off towel warmer
+      - service: switch.turn_off
+        continue_on_error: true
+        data:
+          entity_id: "switch.{{ warmer }}"
+      # set HVAC Day mode for bedroom
+      - service: input_select.select_option
+        data:
+          entity_id: "input_select.hvac_controller_{{ hvac }}_preset"
+          option: Day
+
+  # morning bathroom heater routine
+  wake_up_bath_heater:
+    alias: Wake Up Bathroom Heater
+    description: Routine to run during wake-up for bathroom heater
+    sequence:
+      # only run if its cold outside
+      - condition: numeric_state
+        entity_id: sensor.gw3000b_outdoor_temperature
+        below: input_number.bathroom_heater_warm_up_low_threshold
+      # run heater for two hours
+      - service: climate.set_hvac_mode
+        continue_on_error: true
+        entity_id: climate.master_bath_heater
+        data:
+          hvac_mode: "heat"
+      - delay: "02:00:00"
+      - service: climate.turn_off
+        continue_on_error: true
+        entity_id: climate.master_bath_heater
+
+  # script to run when dismissing alexa alarm. enables bedroom motion sensor
+  # only if triggered from bedroom (determined by virtual light used as a wake-up
+  # trigger from alexa)
+  wake_up_motion_sensor:
+    alias: Wake-up Motion Sensor
+    description: Enable bedroom motion sensor when waking up
+    sequence:
+      # only if triggered by bedroom, as indicated by state of virtual light used by alexa alarm
+      - condition: state
+        entity_id: light.virtual_wake_up_master_bedroom
+        state: "on"
+      - condition: numeric_state
+        entity_id: light.virtual_wake_up_master_bedroom
+        attribute: brightness
+        above: 240
+      # turn on motion sensor
+      - service: switch.turn_on
+        entity_id: switch.master_bedroom_motion
+
+automation:
+  # smart wake up trigers.
+  # fallback trigger based upon Alexa Media Player reading alarm time
+  - id: SmartWakeUpMasterBedroomAltTrigger
+    alias: Smart Wake Up Master Bedroom Alternate trigger
+    trigger:
+      - minutes: /5
+        platform: time_pattern
+    condition:
+      - condition: template
+        # alarm within the next 59 minutes; default=0 makes unknown/unavailable evaluate false
+        value_template: >-
+          {% set d = as_timestamp(states('sensor.bedroom_echo_show_next_alarm'), 0) - as_timestamp(now()) %}
+          {{ 0 < d <= 3540 }}
+      - condition: state
+        entity_id: light.virtual_wake_up_master_bedroom
+        state: "off"
+    action:
+      - service: light.turn_on
+        entity_id: light.virtual_wake_up_master_bedroom
+
+  # master bedroom Alexa alarm trigger via smart wake-up lighting
+  - id: SmartWakeUpMasterBedroom
+    alias: Smart Wake Up Master Bedroom
+    trigger:
+      - platform: state
+        entity_id: light.virtual_wake_up_master_bedroom
+        to: "on"
+    condition:
+      - condition: time
+        after: "02:00:00"
+        before: "11:00:00"
+      - condition: template
+        value_template: "{{ state_attr('automation.smart_wake_up_master_bedroom', 'last_triggered').day != utcnow().day }}"
+    action:
+      # execute bathroom heater script and do not wait for completion
+      - service: script.turn_on
+        target:
+          entity_id: script.wake_up_bath_heater
+      # trigger wake-up script and wait for it to complete
+      - service: script.wake_up
+        data:
+          warmer: master_bath_towel_warmer
+          hvac: master_bedroom
+      # turn off virtual light for triggering
+      - service: light.turn_off
+        entity_id: light.virtual_wake_up_master_bedroom
+
+  # fallback trigger based upon Alexa Media Player reading alarm time
+  - id: SmartWakeUpGuestRoomAltTrigger
+    alias: Smart Wake Up Guest Room Alternate trigger
+    trigger:
+      - minutes: /5
+        platform: time_pattern
+    condition:
+      - condition: template
+        # alarm within the next 59 minutes; default=0 makes unknown/unavailable evaluate false
+        value_template: >-
+          {% set d = as_timestamp(states('sensor.guest_room_spot_next_alarm'), 0) - as_timestamp(now()) %}
+          {{ 0 < d <= 3540 }}
+      - condition: state
+        entity_id: light.virtual_wake_up_guest_room
+        state: "off"
+    action:
+      - service: light.turn_on
+        entity_id: light.virtual_wake_up_guest_room
+
+  # guest room alexa alarm trigger via smart wake-up lighting
+  - id: SmartWakeUpGuestRoom
+    alias: Smart Wake Up Guest Room
+    trigger:
+      - platform: state
+        entity_id: light.virtual_wake_up_guest_room
+        to: "on"
+    condition:
+      - condition: time
+        after: "02:00:00"
+        before: "11:00:00"
+      - condition: template
+        value_template: "{{ state_attr('automation.smart_wake_up_guest_room','last_triggered').day != utcnow().day }}"
+    action:
+      - service: script.wake_up
+        data:
+          warmer: guest_bath_towel_warmer
+          hvac: guest_room
+      # turn off virtual light for triggering
+      - service: light.turn_off
+        entity_id: light.virtual_wake_up_guest_room

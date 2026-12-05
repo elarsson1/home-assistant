@@ -1,0 +1,111 @@
+# =============================================================================
+# Security - PACKAGE
+#
+# Arms and disarms the SimpliSafe alarm from presence, and switches the
+# house to away when the alarm is armed away.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+script:
+  # conditionally disarm alarms
+  # needed to avoid spurious simplisafe notifications if alarm is aready disarmed
+  alarm_disarm:
+    alias: Disarm Alarms
+    description: Disable Alexa Guard and Simplisafe
+    sequence:
+      # disarm SimpliSafe if it is not already off
+      - if:
+          not:
+            - alias: "Alarm disarmed"
+              condition: state
+              entity_id: alarm_control_panel.178_coles_st_alarm_control_panel_alarm_control_panel
+              state: "disarmed"
+        then:
+          - service: alarm_control_panel.alarm_disarm
+            continue_on_error: true
+            entity_id: alarm_control_panel.178_coles_st_alarm_control_panel_alarm_control_panel
+
+  # conditionally arm alarms
+  # needed to avoid spurious simplisafe notifications if alarm is aready armed
+  alarm_arm_away:
+    alias: Arm Alarms Away
+    description: Arm Alexa Guard and Simplisafe
+    sequence:
+      # only proceed if Simplisafe is currently disarmed or armed in home mode
+      - condition: state
+        entity_id: alarm_control_panel.178_coles_st_alarm_control_panel_alarm_control_panel
+        state:
+          - "disarmed"
+          - "armed_home"
+      # arm SimpliSafe to home if the dog is present, otherwise, Away
+      - if:
+          - alias: Sophie home
+            condition: state
+            entity_id: person.sophie
+            state: home
+        then:
+          - service: alarm_control_panel.alarm_arm_home
+            continue_on_error: true
+            entity_id: alarm_control_panel.178_coles_st_alarm_control_panel_alarm_control_panel
+        else:
+          - service: alarm_control_panel.alarm_arm_away
+            continue_on_error: true
+            entity_id: alarm_control_panel.178_coles_st_alarm_control_panel_alarm_control_panel
+
+automation:
+  # trigger away mode if alarm is armed
+  - id: AwayOnAlarmArm
+    alias: "Set Away when Alarm is armed"
+    trigger:
+      - platform: state
+        entity_id: alarm_control_panel.178_coles_st_alarm_control_panel_alarm_control_panel
+        to: "armed_away"
+    condition:
+      # add condition check to prevent race conditions when disarming.
+      # SS will sometimes revert back to Armed Aay if there is a delay when disarming.
+      # must have been home for at least 5 minutes.
+      # 'for' requires a single state in conditions (HA 2026.10), so OR the two.
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: input_select.presence
+            state: "Home"
+            for: "00:05:00"
+          - condition: state
+            entity_id: input_select.presence
+            state: "With Guests"
+            for: "00:05:00"
+    action:
+      - service: script.going_out
+
+  # Arm alarm 10 minutes after leaving
+  - id: ArmWhenLeaving
+    alias: Arm Alarm when Leaving
+    description: Arm Alarm when Leaving
+    trigger:
+      - platform: state
+        entity_id: input_select.presence
+        to:
+          - Away
+          - Dog Alone
+        for: 00:10:00
+    action:
+      - service: script.alarm_arm_away
+
+  # disarm alarm when arriving
+  - id: DisarmWhenArriving
+    alias: Disarm Alarm when Arriving
+    description: Disarm Alarm when Arriving
+    trigger:
+      - platform: state
+        entity_id: input_select.presence
+        from:
+          - Away
+          - Dog Alone
+        to:
+          - Home
+          - With Guests
+    action:
+      - service: script.alarm_disarm

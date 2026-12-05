@@ -1,0 +1,120 @@
+# =============================================================================
+# Air quality - PACKAGE
+#
+# Air purifiers and humidifiers by house / climate mode, and PM2.5 AQI
+# sensors for the AirGradient monitors.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+template:
+  - sensor:
+      # AQI sensors for AirGradient
+      - unit_of_measurement: AQI
+        default_entity_id: sensor.indoor_pm25_aqi
+        state:
+          "{% set pm02 = states('sensor.i_9psl_pm2_5') | float %} {% if pm02 <= 12.0
+          %}\n  {{ ((50 - 0) / (12.0 - 0) * (pm02 - 0) + 0) | int }}\n{% elif pm02 <=
+          35.4 %}\n  {{ ((100 - 50) / (35.4 - 12.0) * (pm02 - 12.0) + 50) | int }}\n{%
+          elif pm02 <= 55.4 %}\n  {{ ((150 - 100) / (55.4 - 35.4) * (pm02 - 35.4) + 100)
+          | int }}\n{% elif pm02 <= 150.4 %}\n  {{ ((200 - 150) / (150.4 - 55.4) * (pm02
+          - 55.4) + 150) | int }}\n{% elif pm02 <= 250.4 %}\n  {{ ((300 - 200) / (250.4
+          - 150.4) * (pm02 - 150.4) + 200) | int }}\n{% elif pm02 <= 350.4 %}\n  {{ ((400
+          - 300) / (350.4 - 250.4) * (pm02 - 250.4) + 300) | int }}\n{% elif pm02 <= 500.4
+          %}\n  {{ ((500 - 400) / (500.4 - 350.4) * (pm02 - 350.4) + 400) | int }}\n{%
+          else %}\n  500\n{% endif %}"
+        availability: "{{ has_value('sensor.i_9psl_pm2_5') }}"
+        name: indoor_pm25_aqi
+      - unit_of_measurement: AQI
+        default_entity_id: sensor.outdoor_pm25_aqi
+        state:
+          "{% set pm02 = states('sensor.o_1pst_pm2_5') | float %} {% if pm02 <= 12.0
+          %}\n  {{ ((50 - 0) / (12.0 - 0) * (pm02 - 0) + 0) | int }}\n{% elif pm02 <=
+          35.4 %}\n  {{ ((100 - 50) / (35.4 - 12.0) * (pm02 - 12.0) + 50) | int }}\n{%
+          elif pm02 <= 55.4 %}\n  {{ ((150 - 100) / (55.4 - 35.4) * (pm02 - 35.4) + 100)
+          | int }}\n{% elif pm02 <= 150.4 %}\n  {{ ((200 - 150) / (150.4 - 55.4) * (pm02
+          - 55.4) + 150) | int }}\n{% elif pm02 <= 250.4 %}\n  {{ ((300 - 200) / (250.4
+          - 150.4) * (pm02 - 150.4) + 200) | int }}\n{% elif pm02 <= 350.4 %}\n  {{ ((400
+          - 300) / (350.4 - 250.4) * (pm02 - 250.4) + 300) | int }}\n{% elif pm02 <= 500.4
+          %}\n  {{ ((500 - 400) / (500.4 - 350.4) * (pm02 - 350.4) + 400) | int }}\n{%
+          else %}\n  500\n{% endif %}"
+        availability: "{{ has_value('sensor.o_1pst_pm2_5') }}"
+        name: outdoor_pm25_aqi
+
+automation:
+  # air purifier house mode changes
+  - id: PurifierHomeAwayMode
+    alias: Air Purifier Home or Away Mode
+    description: Turn on or off air purifiers based upon home/away status
+    trigger:
+      - platform: state
+        entity_id: input_select.hvac_controller_house_mode
+        to:
+          - Home
+          - ExtAway
+    action:
+      - repeat:
+          for_each:
+            - living_room
+            - den
+            - master_bedroom
+            - guest_room
+          sequence:
+            - if:
+                condition: state
+                entity_id: input_select.hvac_controller_house_mode
+                state: Home
+              then:
+                - service: fan.turn_on
+                  continue_on_error: true
+                  data:
+                    entity_id: "fan.{{ repeat.item }}_purifier"
+                - service: fan.set_preset_mode
+                  continue_on_error: true
+                  data:
+                    entity_id: "fan.{{ repeat.item }}_purifier"
+                    preset_mode: auto
+              else:
+                - service: fan.turn_off
+                  continue_on_error: true
+                  data:
+                    entity_id: "fan.{{ repeat.item }}_purifier"
+
+  # humidifier automations
+  - id: HumidifierMode
+    alias: Humidifier Mode Automation
+    description: Automatically turn on and off humidifiers based upon HVAC mode and presence
+    trigger:
+      - platform: state
+        entity_id: input_select.hvac_controller_house_mode
+        to:
+          - Home
+          - ExtAway
+      - platform: state
+        entity_id: input_select.hvac_climate_mode
+    action:
+      - repeat:
+          for_each:
+            - den
+            - master_bedroom
+          sequence:
+            - if:
+                - condition: state
+                  entity_id: input_select.hvac_climate_mode
+                  state: Heat
+                - condition: state
+                  entity_id: input_select.hvac_controller_house_mode
+                  state:
+                    - Home
+                    - Away
+              then:
+                - service: humidifier.turn_on
+                  continue_on_error: true
+                  data:
+                    entity_id: "humidifier.{{ repeat.item }}_humidifier"
+              else:
+                - service: humidifier.turn_off
+                  continue_on_error: true
+                  data:
+                    entity_id: "humidifier.{{ repeat.item }}_humidifier"

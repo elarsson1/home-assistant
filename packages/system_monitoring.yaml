@@ -1,0 +1,19 @@
+# =============================================================================
+# System monitoring - PACKAGE
+#
+# Certificate expiry for home.axeltech.com.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+template:
+  - sensor:
+      # Certificate Expiration for home.axeltech.com
+      - unit_of_measurement: days
+        default_entity_id: sensor.s_cert_exiry_d
+        name: Cert Expiry
+        state:
+          "{{ ((as_timestamp(states('sensor.cert_expiry_timestamp_home_axeltech_com'))
+          - as_timestamp(now()) ) / 86400) | int }}"
+        availability: "{{ has_value('sensor.cert_expiry_timestamp_home_axeltech_com') }}"

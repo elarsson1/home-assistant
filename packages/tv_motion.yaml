@@ -1,0 +1,67 @@
+# =============================================================================
+# TV motion - PACKAGE
+#
+# Disables the living room / den motion sensors while the TV is on.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+automation:
+  # TV watching motion sensor control
+  - id: "1617150949677"
+    alias: Living Room TV motion sensor off
+    description: Turn off living room motion sensor when watching TV
+    trigger:
+      - platform: state
+        entity_id: remote.living_room_2
+        from: "off"
+        to: "on"
+    action:
+      - service: switch.turn_off
+        target:
+          entity_id: switch.living_room_motion
+    mode: single
+
+  - id: "1617150949699"
+    alias: Living Room TV motion sensor on
+    description: Turn on living room motion sensor when finished watching TV
+    trigger:
+      - platform: state
+        entity_id: remote.living_room_2
+        from: "on"
+        to: "off"
+    action:
+      - service: switch.turn_on
+        target:
+          entity_id: switch.living_room_motion
+    mode: single
+
+  # TV watching motion sensor control
+  - id: "1617150949677a"
+    alias: Den TV motion sensor off
+    description: Turn off living room motion sensor when watching TV
+    trigger:
+      - platform: state
+        entity_id: remote.den
+        from: "off"
+        to: "on"
+    action:
+      - service: switch.turn_off
+        target:
+          entity_id: switch.office_motion
+    mode: single
+
+  - id: "1617150949699b"
+    alias: Den TV motion sensor on
+    description: Turn on living room motion sensor when finished watching TV
+    trigger:
+      - platform: state
+        entity_id: remote.den
+        from: "on"
+        to: "off"
+    action:
+      - service: switch.turn_on
+        target:
+          entity_id: switch.office_motion
+    mode: single

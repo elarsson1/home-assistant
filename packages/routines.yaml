@@ -1,0 +1,283 @@
+# =============================================================================
+# Routines - PACKAGE
+#
+# Whole-house leaving, arriving and bedtime routines: Going Out and Good
+# Night (exposed to Alexa) and the presence-driven turn-off / arrival
+# lighting automations.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+script:
+  # going out script
+  going_out:
+    alias: "Going Out"
+    mode: single
+    sequence:
+      - service: light.turn_off
+        continue_on_error: true
+        entity_id:
+          - light.den_lights
+          - light.vestibule_switch
+          - light.under_stoop_lights
+          - light.living_room
+          - light.laundry_room
+          - light.office
+          - light.guest_room
+          - light.master_bedroom
+          - light.kitchen
+      - service: switch.turn_off
+        continue_on_error: true
+        entity_id:
+          - switch.guest_bath_towel_warmer
+          - switch.master_bath_towel_warmer
+      - service: lock.lock
+        continue_on_error: true
+        target:
+          entity_id:
+            - lock.basement_door
+            - lock.front_door
+      - service: remote.turn_off
+        continue_on_error: true
+        entity_id:
+          - remote.living_room_2
+          - remote.den
+      # only set HVAC mode to Away if it is currently home
+      - condition: >
+          {{ is_state('input_select.hvac_controller_house_mode', 'Home') }}
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_controller_house_mode
+          option: Away
+
+  # Good Night Script
+  good_night:
+    alias: Good Night
+    description: Turn everything off for bed
+    sequence:
+      # see which Alexa device we were called from
+      - service: alexa_media.update_last_called
+        continue_on_error: true
+      - choose:
+          # if we were called from the the ground floor, shut off a subset of devices
+          - conditions: >
+              {{ is_state_attr('media_player.guest_room_spot', 'last_called', true) 
+                 or is_state_attr('media_player.den_echo_show', 'last_called', true) 
+                 or is_state_attr('media_player.office_echo_show', 'last_called', true) }}
+            sequence:
+              # turn off lights
+              - service: light.turn_off
+                continue_on_error: true
+                entity_id:
+                  - light.guest_room
+                  - light.laundry_room
+                  - light.office
+                  - light.den_lights
+                  - light.den_tree
+              # turn off towel warmer
+              - service: switch.turn_off
+                continue_on_error: true
+                entity_id: switch.guest_bath_towel_warmer
+              # set HVAC to night mode
+              # only change guest room mode if guest overnight mode is enabled
+              - if:
+                  - condition: state
+                    entity_id: input_boolean.guests_overnight
+                    state: "on"
+                then:
+                  - service: input_select.select_option
+                    data:
+                      option: Night
+                      entity_id: input_select.hvac_controller_guest_room_preset
+              # turn off TV
+              - service: remote.turn_off
+                continue_on_error: true
+                entity_id: remote.den
+          # if we were called from elsewhere, but guests are staying over
+          - conditions: >
+              {{ is_state('input_boolean.guests_overnight', 'on' ) }}
+            sequence:
+              # turm off lights
+              - service: light.turn_off
+                continue_on_error: true
+                entity_id:
+                  - light.vestibule_switch
+                  - light.under_stoop_lights
+                  - light.living_room
+                  - light.master_bedroom
+                  - light.kitchen
+                  - light.porch_switch
+                  - light.deck_lights
+                  - light.candles
+              # turn off towel warmer and bedroom motion sensor
+              - service: switch.turn_off
+                continue_on_error: true
+                entity_id:
+                  - switch.master_bedroom_motion
+                  - switch.master_bath_towel_warmer
+              # Set HVAC modes to nightime
+              - service: input_select.select_option
+                data:
+                  option: Night
+                  entity_id: input_select.hvac_controller_common_area_preset
+              - service: input_select.select_option
+                data:
+                  option: Night
+                  entity_id: input_select.hvac_controller_master_bedroom_preset
+              # arm alarm in home mode
+              - service: alarm_control_panel.alarm_arm_home
+                continue_on_error: true
+                entity_id: alarm_control_panel.178_coles_st_alarm_control_panel_alarm_control_panel
+              # lock doors
+              - service: lock.lock
+                continue_on_error: true
+                target:
+                  entity_id:
+                    - lock.basement_door
+                    - lock.front_door
+              # turn off master bath heaters
+              - service: climate.turn_off
+                continue_on_error: true
+                entity_id:
+                  - climate.master_bath_heater
+              # turn off TV
+              - service: remote.turn_off
+                continue_on_error: true
+                entity_id: remote.living_room_2
+        # guest not here and called from any device but guest room
+        default:
+          # turm off lights
+          - service: light.turn_off
+            continue_on_error: true
+            entity_id:
+              - light.den_lights
+              - light.vestibule_switch
+              - light.under_stoop_lights
+              - light.living_room
+              - light.laundry_room
+              - light.office
+              - light.master_bedroom
+              - light.kitchen
+              - light.porch_switch
+              - light.deck_lights
+              - light.candles
+              - light.den_tree
+          # turn off towel warmer and bedroom motion sensor
+          - service: switch.turn_off
+            continue_on_error: true
+            entity_id:
+              - switch.master_bedroom_motion
+              - switch.master_bath_towel_warmer
+          # Set HVAC modes to nightime
+          - service: input_select.select_option
+            data:
+              option: Night
+              entity_id: input_select.hvac_controller_common_area_preset
+          - service: input_select.select_option
+            data:
+              option: Night
+              entity_id: input_select.hvac_controller_master_bedroom_preset
+          # arm alarm in home mode
+          - service: alarm_control_panel.alarm_arm_home
+            continue_on_error: true
+            entity_id: alarm_control_panel.178_coles_st_alarm_control_panel_alarm_control_panel
+          # lock doors
+          - service: lock.lock
+            continue_on_error: true
+            target:
+              entity_id:
+                - lock.basement_door
+                - lock.front_door
+          # turn off master bath heaters
+          - service: climate.turn_off
+            continue_on_error: true
+            entity_id:
+              - climate.master_bath_heater
+          # turn off TV
+          - service: remote.turn_off
+            continue_on_error: true
+            entity_id:
+              - remote.living_room_2
+              - remote.den
+
+automation:
+  # turn off TVs, warmers, and lights when leaving.
+  - id: TurnOffWhenLeaving
+    alias: Turn_Off_When_Leaving
+    description: Turn devices off when leaving
+    trigger:
+      - platform: state
+        entity_id: input_select.presence
+        to: Away
+        for: 00:00:45
+    action:
+      - service: light.turn_off
+        continue_on_error: true
+        entity_id:
+          - light.den_lights
+          - light.vestibule_switch
+          - light.under_stoop_lights
+          - light.living_room
+          - light.laundry_room
+          - light.office
+          - light.guest_room
+          - light.master_bedroom
+          - light.kitchen
+      - service: switch.turn_off
+        continue_on_error: true
+        entity_id:
+          - switch.guest_bath_towel_warmer
+          - switch.master_bath_towel_warmer
+      - service: remote.turn_off
+        continue_on_error: true
+        entity_id: remote.living_room_2
+      - service: remote.turn_off
+        continue_on_error: true
+        entity_id: remote.den
+
+  # turn off a subset of devices if the dog is alone
+  - id: TurnOffWhenLeavingDog
+    alias: Turn_Off_When_Leaving_Dog
+    description: Turn devices off when leaving dog alone
+    trigger:
+      - platform: state
+        entity_id: input_select.presence
+        to: Dog Alone
+        for: 00:00:45
+    action:
+      - service: light.turn_off
+        continue_on_error: true
+        entity_id:
+          - light.vestibule_switch
+          - light.under_stoop_lights
+          - light.laundry_room
+          - light.guest_room
+          - light.master_bedroom
+      - service: switch.turn_off
+        continue_on_error: true
+        entity_id:
+          - switch.guest_bath_towel_warmer
+          - switch.master_bath_towel_warmer
+
+  # turn lights on when arriving, if its after sunset.
+  - id: TurnLight123
+    alias: Turn_Light_On_Arriving
+    description: Turn lights on in the evening
+    trigger:
+      - platform: state
+        entity_id: input_select.presence
+        from:
+          - Away
+          - Dog Alone
+        to:
+          - Home
+          - With Guests
+    condition:
+      - condition: state
+        entity_id: sun.sun
+        state: below_horizon
+    action:
+      - service: scene.turn_on
+        target:
+          entity_id: scene.common_area_normal_lighting

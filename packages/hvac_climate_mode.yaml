@@ -1,0 +1,188 @@
+# =============================================================================
+# HVAC climate mode - PACKAGE
+#
+# Sets input_select.hvac_climate_mode (Heat / Cool / Off) from outdoor
+# temperature, applies it to every zone, and switches supplemental heat.
+#
+# Related: hvac_zone_control.yaml, hvac_house_mode.yaml.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+automation:
+  # HVAC Controller Auto-changerover automations
+  # Main unit changeover
+  - id: HVACAutoChangeover
+    alias: "HVAC Auto Changeover"
+    description: "HVAC Auto Changeover"
+    trigger:
+      # trigger when weather is above or below configured thresholds
+      # set mode variable for heat or cool depending on temp is above or below
+      - platform: numeric_state
+        entity_id: sensor.gw3000b_outdoor_temperature
+        below: input_number.hvac_changeover_heat
+        variables:
+          mode: "Heat"
+      - platform: numeric_state
+        entity_id: sensor.gw3000b_outdoor_temperature
+        above: input_number.hvac_changeover_cool
+        variables:
+          mode: "Cool"
+      # set mode for off if we cross into the band of optimal outdoor temps
+      # where HVAC is not needed.
+      #
+      # now uses stats helpers to do lookback of 8 hours without an arbitrary delay
+      # survives HA restarts
+      - platform: numeric_state
+        entity_id: sensor.outdoor_temperature_max
+        below: input_number.hvac_changeover_off_high
+        variables:
+          mode: "Off"
+      - platform: numeric_state
+        entity_id: sensor.outdoor_temperature_min
+        above: input_number.hvac_changeover_off_low
+        variables:
+          mode: "Off"
+    condition:
+      and:
+        # don't do this if we are going from an unavailable state
+        - "{{ trigger.from_state and trigger.from_state.state != 'unavailable' }}"
+        # and we are setting mode to either heat or cool or if we are setting mode to off,
+        # we have not crossed into the auto-changerover threshold for heat/cool.
+        - or:
+            - "{{ mode in ('Heat, Cool')}}"
+            - and:
+                - "{{ mode in ('Off') }}"
+                - condition: numeric_state
+                  entity_id: sensor.gw3000b_outdoor_temperature
+                  above: input_number.hvac_changeover_heat
+                  below: input_number.hvac_changeover_cool
+    action:
+      # set house mode
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_climate_mode
+          option: "{{ mode }}"
+
+  # House-wide climate mode changing
+  - id: HVACHouseClimateModeChanging
+    alias: "HVAC House Climate Mode Changing"
+    description: "HVAC House Climate Mode Changing"
+    trigger:
+      - platform: state
+        entity_id: input_select.hvac_climate_mode
+    mode: restart
+    action:
+      # get new mode
+      - variables:
+          mode: "{{ states('input_select.hvac_climate_mode') | lower }}"
+      # stop all mode or setpoint changes in flight.
+      - service: script.turn_off
+        target:
+          entity_id:
+            - script.hvac_enable_mode
+            - script.hvac_enable_preset
+      # repeat for each zone
+      - repeat:
+          for_each:
+            - "den"
+            - "living_room"
+            - "master_bedroom"
+          sequence:
+            # only if windows for that zone are closed if switching to AC. 
+            - condition: >
+                {{ not ( is_state('binary_sensor.hvac_windows_' + repeat.item, 'on') and mode == "cool" ) }}
+            - choose:
+                # den / living room in heat: heat pump off, radiant on
+                - conditions: "{{ repeat.item in ('den', 'living_room') and mode == 'heat' }}"
+                  sequence:
+                    - service: script.turn_on
+                      target:
+                        entity_id: script.hvac_enable_mode
+                      data:
+                        variables:
+                          zone: "{{ repeat.item }}"
+                          mode: "off"
+                    - service: script.turn_on
+                      target:
+                        entity_id: script.hvac_enable_mode
+                      data:
+                        variables:
+                          zone: "{{ repeat.item }}_radiant"
+                          mode: "heat"
+                # den / living room in off or cool: heat pump as normal, radiant off
+                - conditions: "{{ repeat.item in ('den', 'living_room') }}"
+                  sequence:
+                    - service: script.turn_on
+                      target:
+                        entity_id: script.hvac_enable_mode
+                      data:
+                        variables:
+                          zone: "{{ repeat.item }}"
+                          mode: "{{ mode }}"
+                    - service: script.turn_on
+                      target:
+                        entity_id: script.hvac_enable_mode
+                      data:
+                        variables:
+                          zone: "{{ repeat.item }}_radiant"
+                          mode: "off"
+              # all other zones: heat pump as normal
+              default:
+                - service: script.turn_on
+                  target:
+                    entity_id: script.hvac_enable_mode
+                  data:
+                    variables:
+                      zone: "{{ repeat.item }}"
+                      mode: "{{ mode }}"
+      # guest room - only do if guest room is currently on and changing to heat or cool
+      - condition: "{{ mode in ('heat', 'cool') }}"
+      # wait for unavailable unit to become available up to 5 minutes
+      - wait_template: "{{ states('climate.guest_room') not in ('unavailable', 'unknown') }}"
+        timeout: "00:05:00"
+      # only continue if unit became available and continue if current unit state is not off
+      - condition: "{{ wait.completed and ( not is_state('climate.guest_room', 'off') ) }}"
+      # set guest room
+      - service: script.hvac_enable_mode
+        data:
+          zone: "guest_room"
+          mode: "{{ mode }}"
+
+  # Supplemental heat
+  - id: HVACSupplementalHeat
+    alias: "HVAC Supplemental Heat"
+    description: "HVAC Supplemental Heat"
+    trigger:
+      # trigger when weather is above or below configured thresholds
+      # set mode variable for heat or off depending on temp is above or below
+      - platform: numeric_state
+        entity_id: sensor.gw3000b_outdoor_temperature
+        below: input_number.hvac_changeover_supplemental_heat_on
+        for: "00:10:00"
+        variables:
+          mode: "heat"
+      - platform: numeric_state
+        entity_id: sensor.gw3000b_outdoor_temperature
+        above: input_number.hvac_changeover_supplemental_heat_off
+        for: "00:10:00"
+        variables:
+          mode: "off"
+    # don't do this if we are going from an unavailable state
+    condition: "{{ trigger.from_state and trigger.from_state.state != 'unavailable'  }}"
+    action:
+      # repeat for each zone
+      - repeat:
+          for_each:
+            - "living_room_heater"
+            - "master_bedroom_heater"
+          sequence:
+            # set mode and target temp based on preset
+            - service: script.turn_on
+              target:
+                entity_id: script.hvac_enable_mode
+              data:
+                variables:
+                  zone: "{{ repeat.item }}"
+                  mode: "{{ mode }}"

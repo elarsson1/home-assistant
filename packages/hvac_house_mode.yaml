@@ -1,0 +1,225 @@
+# =============================================================================
+# HVAC house mode - PACKAGE
+#
+# Sets input_select.hvac_controller_house_mode (Home / Away / ExtAway) from
+# presence, and anticipates returns home (Sunday, airport, workday).
+#
+# Related: hvac_zone_control.yaml, hvac_climate_mode.yaml.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+script:
+  # script which is triggered when a return home is anticipated
+  # sets HVAC mode back to Home mode for up to 6 hours waiting for return home
+  hvac_prepare_return_from_extaway:
+    alias: "HVAC Prepare Return from ExtAway"
+    mode: single # only run one of these at a time
+    max_exceeded: silent # don't log errors if attempt to run more than 1 as in time based triggers
+    sequence:
+      # only do this if we are at extended away mode
+      - condition: state
+        entity_id: input_select.hvac_controller_house_mode
+        state: "ExtAway"
+      # check saved timestamp to be sure we have been set for at least 10 hours
+      # changed from using "for" quallifier on state condition because this resets
+      # whenever HA is restarted. The input_datetime value will survive HA restarts
+      - condition: >
+          {{ as_timestamp(now()) - as_timestamp(states('input_datetime.hvac_controller_house_mode_last_set')) > 36000 }}
+      # set the HVAC mode to Home
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_controller_house_mode
+          option: "Home"
+      # wait up to 5 hours for the return home
+      - wait_template: "{{ is_state('person.axel_larsson', 'home') }}"
+        timeout: "05:00:00"
+      # if condition was not met and we timed out, then set things back.
+      - condition: "{{ not wait.completed }}"
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_controller_house_mode
+          option: "ExtAway"
+
+  # script for return home during a work day from either ExtAway or Away status.
+  hvac_prepare_return_from_away:
+    alias: "HVAC Prepare Return from Away"
+    mode: single # only run one of these at a time
+    max_exceeded: silent # don't log errors if attempt to run more than 1 as in time based triggers
+    sequence:
+      # only do this if we are at Away or ExtAway mode
+      - condition: state
+        entity_id: input_select.hvac_controller_house_mode
+        state:
+          - "ExtAway"
+          - "Away"
+      # store current HVAC House Mode
+      - variables:
+          current_house_mode: "{{ states('input_select.hvac_controller_house_mode') }}"
+      # set the HVAC mode to Home
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_controller_house_mode
+          option: "Home"
+      # wait up to 3 hours for the return home
+      - wait_template: "{{ is_state('person.axel_larsson', 'home') }}"
+        timeout: "03:00:00"
+      # if condition was not met and we timed out, then set things back.
+      - condition: "{{ not wait.completed }}"
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_controller_house_mode
+          option: "{{ current_house_mode }}"
+
+automation:
+  # Set HVAC away 30 minutes after leaving
+  - id: HVACAway
+    alias: HVAC Controller Set Away
+    description: Set HVAC Controller to Away mode
+    trigger:
+      - platform: state
+        entity_id: input_select.presence
+        to:
+          - Away
+          - Dog Alone
+        for: 00:30:00
+    condition:
+      - condition: state
+        entity_id: input_select.hvac_controller_house_mode
+        state: Home
+    action:
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_controller_house_mode
+          option: Away
+
+  # Set HVAC ExtAway 12 hours after leaving
+  - id: HVACExtAway
+    alias: HVAC Controller Set ExtAway
+    description: Set HVAC Controller to ExtAway mode
+    trigger:
+      - platform: state
+        entity_id: input_select.presence
+        to:
+          - Away
+        for: 12:00:00
+    condition:
+      - condition: state
+        entity_id: input_select.hvac_controller_house_mode
+        state: Away
+    action:
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_controller_house_mode
+          option: ExtAway
+
+  # Set HVAC mode home
+  - id: HVACHome
+    alias: HVAC Controller Set Home
+    description: Set HVAC Controller to Home mode
+    trigger:
+      - platform: state
+        entity_id: input_select.presence
+        to:
+          - Home
+          - With Guests
+        from:
+          - Away
+          - Dog Alone
+    action:
+      - service: input_select.select_option
+        data:
+          entity_id: input_select.hvac_controller_house_mode
+          option: Home
+
+  # HVAC Controller anticipation automations. Prepare for return home based
+  # on certain triggers.
+
+  # Update change timestamp on house mode change.
+  # Used by anticipation automation to check how long house mode has been set.
+  - id: HVACHouseModeTimestamp
+    alias: HVAC Controller House Mode Timestamp
+    trigger:
+      - platform: state
+        entity_id: input_select.hvac_controller_house_mode
+    action:
+      - service: input_datetime.set_datetime
+        data:
+          entity_id: input_datetime.hvac_controller_house_mode_last_set
+          timestamp: "{{ now().timestamp() }}"
+
+  # Prepare for return home if at family house on Sunday night
+  - id: PrepareHVACReturnSunday
+    alias: HVAC Controller Prepare Return Sunday
+    description: Prepare for return home on Sundays
+    mode: single
+    max_exceeded: silent
+    trigger:
+      - platform: time_pattern
+        minutes: "/10"
+    condition:
+      # only on a Sunday between after 17:00 hours
+      - condition: time
+        after: "17:00:00"
+        weekday:
+          - sun
+      # only if I'm at the Family House
+      - condition: state
+        entity_id: person.axel_larsson
+        state: "Family House"
+    action:
+      # run the script
+      - service: script.hvac_prepare_return_from_extaway
+
+  # Prepare for return home if I'm returning from a trip and have landed at a
+  # local airport.
+  - id: PrepareHVACReturnAirport
+    alias: "HVAC Controller Prepare Return Airport"
+    description: Prepare for return home from a business trip
+    mode: single
+    max_exceeded: silent
+    trigger:
+      - platform: state
+        entity_id: person.axel_larsson
+        to:
+          - EWR
+          - JFK
+          - LGA
+        for: "00:20:00"
+    condition:
+      # only if out of area in the last 10 hours
+      # prevents from firing when departing
+      - condition: template
+        value_template: >
+          {{ as_timestamp(now()) - as_timestamp(states('input_datetime.location_last_out_of_area')) < 36000 }}
+    action:
+      # run the script
+      - service: script.hvac_prepare_return_from_extaway
+
+  # prepare for return home on a workday
+  - id: PrepareHVACReturnWorkday
+    alias: "HVAC Controller Prepare Return Workday"
+    description: Prepare for return home on a workday
+    mode: single
+    max_exceeded: silent
+    trigger:
+      # trigger when leaving the office
+      - platform: state
+        entity_id: person.axel_larsson
+        to: "not_home"
+        from: "Work"
+        for: "00:05:00"
+    condition:
+      # only on weekdays from 4pm onwards
+      - condition: time
+        after: "15:00:00"
+        weekday:
+          - mon
+          - tue
+          - wed
+          - thu
+          - fri
+    action:
+      # run the script
+      - service: script.hvac_prepare_return_from_away

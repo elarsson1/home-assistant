@@ -1,0 +1,130 @@
+# =============================================================================
+# Presence - PACKAGE
+#
+# Works out who is home and sets input_select.presence (Home / With Guests /
+# Dog Alone / Away), plus the template device trackers behind person.guest
+# and person.axel_larsson, and the out-of-area timestamp.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml.
+# =============================================================================
+
+template:
+  - binary_sensor:
+      # Are guests connected to Wifi?
+      - default_entity_id: binary_sensor.wifi_guests
+        name: Wifi Guest
+        state: "{{ states('sensor.axeltech_guest_clients')|int > 0 }}"
+        availability: "{{ has_value('sensor.axeltech_guest_clients') }}"
+        # keep guests "home" through brief Wi-Fi drops (person.guest drives presence)
+        delay_off: "00:05:00"
+
+  # Guest presence tracker used by person.guest.
+  # Home when guests are connected to Wifi, otherwise not_home.
+  # Replaces the deprecated device_tracker.see automations (Guest_DT_Home / Guest_DT_Not_Home).
+  - triggers:
+      - trigger: state
+        entity_id: binary_sensor.wifi_guests
+      # re-evaluate on startup so the tracker isn't left "unknown" after a restart
+      - trigger: homeassistant
+        event: start
+    device_tracker:
+      - default_entity_id: device_tracker.guest
+        name: guest
+        in_zones: "{{ ['zone.home'] if is_state('binary_sensor.wifi_guests', 'on') else [] }}"
+
+  # Filtered mirror of the iPhone companion-app tracker, used by person.axel_larsson.
+  # Only accepts updates with GPS accuracy under 100 m so low-accuracy pings don't
+  # flip presence. Replaces the deprecated device_tracker.see "Mirror Phone Device
+  # Tracker" automation. HA derives home/not_home from the mirrored coordinates.
+  - triggers:
+      - trigger: state
+        entity_id: device_tracker.axel_larsson_s_iphone
+    conditions:
+      - condition: numeric_state
+        entity_id: device_tracker.axel_larsson_s_iphone
+        attribute: gps_accuracy
+        below: 100
+    device_tracker:
+      - default_entity_id: device_tracker.axel_phone_filtered
+        name: axel_phone_filtered
+        latitude: "{{ state_attr('device_tracker.axel_larsson_s_iphone', 'latitude') }}"
+        longitude: "{{ state_attr('device_tracker.axel_larsson_s_iphone', 'longitude') }}"
+        location_accuracy: "{{ state_attr('device_tracker.axel_larsson_s_iphone', 'gps_accuracy') }}"
+
+automation:
+  # adjust presence indicator based upon status of Person entities.
+  - id: PresenceChanging
+    alias: Presence_Changing
+    description: Trigger when presence is changing
+    trigger:
+      - platform: state
+        entity_id:
+          - person.guest
+          - person.axel_larsson
+          - person.sophie
+        to:
+          - home
+          - not_home
+    condition:
+      - condition: state
+        entity_id: input_boolean.hold_presence
+        state: "off"
+    action:
+      - choose:
+          - alias: If Guest is home, set to With Guests
+            conditions:
+              - condition: state
+                entity_id: person.guest
+                state: home
+            sequence:
+              - service: input_select.select_option
+                data:
+                  entity_id: input_select.presence
+                  option: With Guests
+          - alias: If Axel is home set to Home
+            conditions:
+              - condition: state
+                entity_id: person.axel_larsson
+                state: home
+            sequence:
+              - service: input_select.select_option
+                data:
+                  entity_id: input_select.presence
+                  option: Home
+          - alias: If only Sophie is home set to Dog Alone
+            conditions:
+              - condition: state
+                entity_id: person.sophie
+                state: home
+            sequence:
+              - service: input_select.select_option
+                data:
+                  entity_id: input_select.presence
+                  option: Dog Alone
+        # if no one is home, set to Away
+        default:
+          - service: input_select.select_option
+            data:
+              entity_id: input_select.presence
+              option: Away
+
+  # uodate out of area timestamp if more than 150 km from home
+  # used by other automations to deetermine if recently away
+  - id: UpdateOutOfArea
+    alias: "Location Update Out of Area Indicator"
+    trigger:
+      - platform: time_pattern
+        minutes: /15
+    condition:
+      - condition: state
+        entity_id: person.axel_larsson
+        state: not_home
+      - condition: template
+        value_template: >
+          {{ distance( states.person.axel_larsson )|round( 1, "floor", 0 ) > 150 }}
+    action:
+      - service: input_datetime.set_datetime
+        data:
+          entity_id: input_datetime.location_last_out_of_area
+          timestamp: "{{ now().timestamp() }}"
