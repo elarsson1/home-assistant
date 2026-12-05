@@ -8,7 +8,89 @@
 #
 # Loaded by `homeassistant: packages: !include_dir_named packages` in
 # configuration.yaml.
+#
+# Helpers deliberately have no `initial:` so Home Assistant restores their
+# last value across restarts.
 # =============================================================================
+
+input_select:
+  hvac_climate_mode:
+    name: HVAC Climate Mode
+    icon: mdi:home-thermometer
+    options:
+      - "Off"
+      - Heat
+      - Cool
+
+input_number:
+  # Outdoor temperature thresholds
+  hvac_changeover_heat:
+    name: HVAC Changeover Heat
+    icon: mdi:thermometer-low
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "°F"
+  hvac_changeover_cool:
+    name: HVAC Changeover Cool
+    icon: mdi:thermometer-high
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "°F"
+  hvac_changeover_off_low:
+    name: HVAC Changeover Off Low
+    icon: mdi:thermometer-off
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "°F"
+  hvac_changeover_off_high:
+    name: HVAC Changeover Off High
+    icon: mdi:thermometer-off
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "°F"
+  hvac_changeover_supplemental_heat_on:
+    name: HVAC Changeover Supplemental Heat On
+    icon: mdi:snowflake-thermometer
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "°F"
+  hvac_changeover_supplemental_heat_off:
+    name: HVAC Changeover Supplemental Heat Off
+    icon: mdi:snowflake-thermometer
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "°F"
+
+sensor:
+  # 8-hour outdoor max/min; the changeover to Off looks back with these
+  - platform: statistics
+    name: Outdoor Temperature Max
+    unique_id: outdoor_temperature_max
+    entity_id: sensor.gw3000b_outdoor_temperature
+    state_characteristic: value_max
+    max_age:
+      hours: 8
+    precision: 2
+  - platform: statistics
+    name: Outdoor Temperature Min
+    unique_id: outdoor_temperature_min
+    entity_id: sensor.gw3000b_outdoor_temperature
+    state_characteristic: value_min
+    max_age:
+      hours: 8
+    precision: 2
 
 automation:
   # HVAC Controller Auto-changerover automations

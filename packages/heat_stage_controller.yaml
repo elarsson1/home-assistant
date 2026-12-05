@@ -132,6 +132,42 @@ input_number:
     mode: box
     unit_of_measurement: "°F"
 
+sensor:
+  # 24-hour outdoor average, the controller's outdoor input
+  - platform: statistics
+    name: Outside GW3000B Outdoor Temp 24h Average
+    unique_id: outside_gw3000b_outdoor_temp_24h_average
+    entity_id: sensor.gw3000b_outdoor_temperature
+    state_characteristic: average_linear
+    sampling_size: 20000
+    max_age:
+      hours: 24
+    keep_last_sample: true
+    precision: 1
+
+template:
+  # The tekmar floor minimum while one is set, otherwise unknown (not 0), so
+  # dashboard graphs don't drop to zero outside boost/assist/release/taper.
+  - sensor:
+      - default_entity_id: sensor.living_room_radiant_floor_minimum_active
+        unique_id: living_room_radiant_floor_minimum_active
+        name: Living Room Radiant Floor Minimum Active
+        icon: mdi:heating-coil
+        unit_of_measurement: "°F"
+        device_class: temperature
+        state_class: measurement
+        state: >-
+          {% set t = state_attr('climate.living_room_radiant_floor', 'temperature') | float(0) %}{{ t if t > 0 else none }}
+      - default_entity_id: sensor.den_radiant_floor_minimum_active
+        unique_id: den_radiant_floor_minimum_active
+        name: Den Radiant Floor Minimum Active
+        icon: mdi:heating-coil
+        unit_of_measurement: "°F"
+        device_class: temperature
+        state_class: measurement
+        state: >-
+          {% set t = state_attr('climate.den_radiant_floor', 'temperature') | float(0) %}{{ t if t > 0 else none }}
+
 script:
   # =============================================================================
   # Heat stage controller - SCRIPTS

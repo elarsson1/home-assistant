@@ -8,7 +8,27 @@
 #
 # Loaded by `homeassistant: packages: !include_dir_named packages` in
 # configuration.yaml.
+#
+# Helpers deliberately have no `initial:` so Home Assistant restores their
+# last value across restarts.
 # =============================================================================
+
+input_select:
+  hvac_controller_house_mode:
+    name: HVAC Controller House Mode
+    icon: mdi:home
+    options:
+      - Home
+      - Away
+      - ExtAway
+
+input_datetime:
+  # When the house mode last changed; survives restarts, unlike `for:`
+  hvac_controller_house_mode_last_set:
+    name: HVAC Controller House Mode Last Set
+    icon: mdi:clock-time-eight-outline
+    has_date: true
+    has_time: true
 
 script:
   # script which is triggered when a return home is anticipated

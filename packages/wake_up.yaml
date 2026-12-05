@@ -6,7 +6,21 @@
 #
 # Loaded by `homeassistant: packages: !include_dir_named packages` in
 # configuration.yaml.
+#
+# Helpers deliberately have no `initial:` so Home Assistant restores their
+# last value across restarts.
 # =============================================================================
+
+input_number:
+  # Below this outdoor temperature the bath heater runs during wake-up
+  bathroom_heater_warm_up_low_threshold:
+    name: Bathroom Heater Warm-Up Low Threshold
+    icon: mdi:temperature-fahrenheit
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "°F"
 
 script:
   # wake up script
