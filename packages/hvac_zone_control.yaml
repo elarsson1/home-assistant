@@ -41,205 +41,205 @@ input_select:
 
 input_number:
   # Preset temperatures, read by script.hvac_enable_preset as
-  # input_number.hvac_<zone>_<preset>_<heat|cool>. The anchors carry the
-  # shared settings and each range's min/max.
+  # input_number.hvac_<zone>_<preset>_<heat|cool>. Every heat preset takes
+  # 50-85 °F and every cool preset 61-87 °F (the anchors below).
 
   # Master Bedroom, heat
   hvac_master_bedroom_prewake_heat:
-    <<: &heat_50_83 { step: 1, mode: box, unit_of_measurement: "°F", icon: mdi:thermometer, min: 50, max: 83 }
+    <<: &preset_heat { step: 1, mode: box, unit_of_measurement: "°F", icon: mdi:thermometer, min: 50, max: 85 }
     name: HVAC Master Bedroom PreWake Heat
   hvac_master_bedroom_day_heat:
-    <<: *heat_50_83
+    <<: *preset_heat
     name: HVAC Master Bedroom Day Heat
   hvac_master_bedroom_presleep_heat:
-    <<: *heat_50_83
+    <<: *preset_heat
     name: HVAC Master Bedroom PreSleep Heat
   hvac_master_bedroom_night_heat:
-    <<: *heat_50_83
+    <<: *preset_heat
     name: HVAC Master Bedroom Night Heat
   hvac_master_bedroom_away_heat:
-    <<: *heat_50_83
+    <<: *preset_heat
     name: HVAC Master Bedroom Away Heat
   hvac_master_bedroom_extaway_heat:
-    <<: *heat_50_83
+    <<: *preset_heat
     name: HVAC Master Bedroom ExtAway Heat
 
   # Master Bedroom, cool
   hvac_master_bedroom_prewake_cool:
-    <<: &cool_67_87 { step: 1, mode: box, unit_of_measurement: "°F", icon: mdi:thermometer, min: 67, max: 87 }
+    <<: &preset_cool { step: 1, mode: box, unit_of_measurement: "°F", icon: mdi:thermometer, min: 61, max: 87 }
     name: HVAC Master Bedroom PreWake Cool
   hvac_master_bedroom_day_cool:
-    <<: *cool_67_87
+    <<: *preset_cool
     name: HVAC Master Bedroom Day Cool
   hvac_master_bedroom_presleep_cool:
-    <<: *cool_67_87
+    <<: *preset_cool
     name: HVAC Master Bedroom PreSleep Cool
   hvac_master_bedroom_night_cool:
-    <<: *cool_67_87
+    <<: *preset_cool
     name: HVAC Master Bedroom Night Cool
   hvac_master_bedroom_away_cool:
-    <<: *cool_67_87
+    <<: *preset_cool
     name: HVAC Master Bedroom Away Cool
   hvac_master_bedroom_extaway_cool:
-    <<: *cool_67_87
+    <<: *preset_cool
     name: HVAC Master Bedroom ExtAway Cool
 
   # Guest Room, heat
   hvac_guest_room_prewake_heat:
-    <<: &heat_50_87 { step: 1, mode: box, unit_of_measurement: "°F", icon: mdi:thermometer, min: 50, max: 87 }
+    <<: *preset_heat
     name: HVAC Guest Room PreWake Heat
   hvac_guest_room_day_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Guest Room Day Heat
   hvac_guest_room_presleep_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Guest Room PreSleep Heat
   hvac_guest_room_night_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Guest Room Night Heat
   hvac_guest_room_away_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Guest Room Away Heat
   hvac_guest_room_extaway_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Guest Room ExtAway Heat
 
   # Guest Room, cool
   hvac_guest_room_prewake_cool:
-    <<: &cool_61_83 { step: 1, mode: box, unit_of_measurement: "°F", icon: mdi:thermometer, min: 61, max: 83 }
+    <<: *preset_cool
     name: HVAC Guest Room PreWake Cool
   hvac_guest_room_day_cool:
-    <<: &cool_61_87 { step: 1, mode: box, unit_of_measurement: "°F", icon: mdi:thermometer, min: 61, max: 87 }
+    <<: *preset_cool
     name: HVAC Guest Room Day Cool
   hvac_guest_room_presleep_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Guest Room PreSleep Cool
   hvac_guest_room_night_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Guest Room Night Cool
   hvac_guest_room_away_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Guest Room Away Cool
   hvac_guest_room_extaway_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Guest Room ExtAway Cool
 
   # Living Room, heat
   hvac_living_room_day_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Living Room Day Heat
   hvac_living_room_night_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Living Room Night Heat
   hvac_living_room_away_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Living Room Away Heat
   hvac_living_room_extaway_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Living Room ExtAway Heat
 
   # Living Room, cool
   hvac_living_room_day_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Living Room Day Cool
   hvac_living_room_night_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Living Room Night Cool
   hvac_living_room_away_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Living Room Away Cool
   hvac_living_room_extaway_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Living Room ExtAway Cool
 
   # Den, heat
   hvac_den_day_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Den Day Heat
   hvac_den_night_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Den Night Heat
   hvac_den_away_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Den Away Heat
   hvac_den_extaway_heat:
-    <<: *heat_50_87
+    <<: *preset_heat
     name: HVAC Den ExtAway Heat
 
   # Den, cool
   hvac_den_day_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Den Day Cool
   hvac_den_night_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Den Night Cool
   hvac_den_away_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Den Away Cool
   hvac_den_extaway_cool:
-    <<: *cool_61_87
+    <<: *preset_cool
     name: HVAC Den ExtAway Cool
 
   # Living Room radiant, heat
   hvac_living_room_radiant_day_heat:
-    <<: &heat_50_85 { step: 1, mode: box, unit_of_measurement: "°F", icon: mdi:thermometer, min: 50, max: 85 }
+    <<: *preset_heat
     name: HVAC Living Room Radiant Day Heat
   hvac_living_room_radiant_night_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Living Room Radiant Night Heat
   hvac_living_room_radiant_away_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Living Room Radiant Away Heat
   hvac_living_room_radiant_extaway_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Living Room Radiant ExtAway Heat
 
   # Den radiant, heat
   hvac_den_radiant_day_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Den Radiant Day Heat
   hvac_den_radiant_night_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Den Radiant Night Heat
   hvac_den_radiant_away_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Den Radiant Away Heat
   hvac_den_radiant_extaway_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Den Radiant ExtAway Heat
 
   # Living Room heater, heat
   hvac_living_room_heater_day_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Living Room Heater Day Heat
   hvac_living_room_heater_night_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Living Room Heater Night Heat
   hvac_living_room_heater_away_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Living Room Heater Away Heat
   hvac_living_room_heater_extaway_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Living Room Heater ExtAway Heat
 
   # Master Bedroom heater, heat
   hvac_master_bedroom_heater_prewake_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Master Bedroom Heater PreWake Heat
   hvac_master_bedroom_heater_day_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Master Bedroom Heater Day Heat
   hvac_master_bedroom_heater_presleep_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Master Bedroom Heater PreSleep Heat
   hvac_master_bedroom_heater_night_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Master Bedroom Heater Night Heat
   hvac_master_bedroom_heater_away_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Master Bedroom Heater Away Heat
   hvac_master_bedroom_heater_extaway_heat:
-    <<: *heat_50_85
+    <<: *preset_heat
     name: HVAC Master Bedroom Heater ExtAway Heat
 
 binary_sensor:
