@@ -49,6 +49,7 @@ DEFAULT_TUNABLES = dict(
     offset_max_deviation=3,
     # Revision 6: the heat pump in assist and taper
     heat_pump_min_minutes_between_changes=10,
+    heat_pump_command_deadband=0.5,     # revision 6.2: assist command hysteresis (0.5 = plain rounding, 6.1)
     assist_start_bias=-0.5,
     level_rise_minutes_per_degree=30,
     level_settle_minutes_per_degree=120,
@@ -71,6 +72,7 @@ DEFAULT_TUNABLES = dict(
 
 # Tunables that differed in earlier revisions
 REVISION_TUNABLES = {
+    "6.2": {"heat_pump_command_deadband": 0.75},  # deployed 2026-12-11 (the outdoor-missing guard is not modeled)
     "6.1": {},
     "6": {"assist_start_bias": 0},          # simulated candidate, never deployed
     "5.2": {},
@@ -79,10 +81,10 @@ REVISION_TUNABLES = {
     "4.1": {"rest_droop": 2, "freeze_protect_outdoor_temp": 30, "floor_max_lead": 1},
 }
 LADDER_REVISIONS = ("5", "5.1", "5.2")     # recovery hands off to assist, and so on
-RELEASE_REVISIONS = ("5.1", "5.2", "6", "6.1")  # boost ends through the release stage
-LADDER_REVISIONS = LADDER_REVISIONS + ("6", "6.1")
-TRIM_REVISIONS = ("6", "6.1")             # heat pump PI loop in assist, rate limit, taper
-LEVEL_REVISIONS = ("6.1",)                 # the loop's I term is a level in the head's own frame
+RELEASE_REVISIONS = ("5.1", "5.2", "6", "6.1", "6.2")  # boost ends through the release stage
+LADDER_REVISIONS = LADDER_REVISIONS + ("6", "6.1", "6.2")
+TRIM_REVISIONS = ("6", "6.1", "6.2")             # heat pump PI loop in assist, rate limit, taper
+LEVEL_REVISIONS = ("6.1", "6.2")                 # the loop's I term is a level in the head's own frame
 
 FLOOR_SENSOR_CAP = 85  # tekmar floor sensor cap, max_temp of the _floor entity
 
@@ -120,7 +122,7 @@ def round_like_jinja(value):
 class HeatStageController:
     """State and logic of one zone of the heat stage controller."""
 
-    def __init__(self, mode="full", tunables=None, revision="6.1"):
+    def __init__(self, mode="full", tunables=None, revision="6.2"):
         # mode "full": the controller as written
         # mode "nudge_only": no stored level; the floor minimum is built on
         #     the floor reading (floor reading + nudge, same window)
@@ -521,9 +523,15 @@ class HeatStageController:
             # transient.
             nudge = (tun["heat_pump_proportional_step"] if error >= 1
                      else -tun["heat_pump_over_step"] if error <= -1 else 0)
-            command = round_like_jinja(
-                min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["heat_pump_window_lag"]),
-                    heat_pump_reading + tun["heat_pump_window_lead"]))
+            wanted = min(max(self.heat_pump_level + nudge, heat_pump_reading - tun["heat_pump_window_lag"]),
+                         heat_pump_reading + tun["heat_pump_window_lead"])
+            command = round_like_jinja(wanted)
+            # Revision 6.2: keep the current command until the wanted value
+            # is at least the deadband away from it (0.5: plain rounding, 6.1)
+            current = devices.heat_pump_setpoint
+            if (devices.heat_pump_mode == "heat" and tun["heat_pump_command_deadband"] > 0.5
+                    and abs(wanted - current) < tun["heat_pump_command_deadband"]):
+                command = current
             self.set_heat_pump(minute, devices, "heat", command)
         elif stage == "assist" and self.revision in TRIM_REVISIONS:
             # Revision 6: setpoint + learned offset + trim (I), + or - a
@@ -802,7 +810,7 @@ UNCALIBRATED_MODEL = dict(SUPPLY_TO_FLOOR=0.7, MASS_COUPLING=0.0, FAST_MASS_COUP
 
 
 def simulate(schedule, minutes, mode="full", warmup_minutes=36 * 60, initial=(68, 80),
-             seed=1, tunables=None, revision="6.1", heat_pump_model=None):
+             seed=1, tunables=None, revision="6.2", heat_pump_model=None):
     """Run the controller against the room model.
 
     schedule(minute) returns dict(outdoor=..., setpoint=..., gains=...) and is

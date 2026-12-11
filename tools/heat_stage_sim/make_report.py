@@ -35,7 +35,7 @@ INK, QUIET, GRID = "#1f1f1f", "#6b6b6b", "#e6e6e6"
 # up to 1 F relatively colder while the head heats). The revision-against-
 # revision tables name their revisions and keep the plain head, as when they
 # were written.
-CURRENT_REVISION = "6.1"
+CURRENT_REVISION = "6.2"
 REALISTIC_HEAD = dict(MITSUBISHI_TABLE=True, HEATING_SENSOR_SHIFT=-1.0)
 
 

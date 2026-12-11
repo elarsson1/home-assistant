@@ -4,8 +4,8 @@ pump should not be needed (mild) or should hand back to boost (boost).
 
 For each scenario and revision it prints the stage timeline, per-day stage
 hours, floor and heat pump behavior, and whether the controller left assist
-when it should have, and writes a chart per scenario (revision 5.2 left,
-revision 6.1 right) to docs/images/heat_stage_controller/. The head is the
+when it should have, and writes a chart per scenario (one column per
+revision: 5.2, 6.1, 6.2) to docs/images/heat_stage_controller/. The head is the
 realistic one (hass-kumo's F/C table, and an MHK2 that reads up to 1 F
 relatively colder while the head heats); --ideal uses the plain model.
 
@@ -28,7 +28,7 @@ from heat_pump_eval import heat_pump_metrics  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 FIGURE_DIR = os.path.join(REPO, "docs", "images", "heat_stage_controller")
-REVISIONS = ("5.2", "6.1")
+REVISIONS = ("5.2", "6.1", "6.2")
 REALISTIC = dict(MITSUBISHI_TABLE=True, HEATING_SENSOR_SHIFT=-1.0)
 STAGES = ("radiant_only", "release", "boost", "assist", "taper", "recovery")
 STAGE_COLORS = {"radiant_only": "#c9c8c2", "release": "#9b6bd3", "boost": "#2a78d6", "assist": "#e8743b",
@@ -96,7 +96,7 @@ def report(scenario, revision, rows, changes):
 
 
 def plot(plt, scenario, runs, path):
-    fig, axes = plt.subplots(3, 2, figsize=(15, 8.2), sharex=True, sharey="row",
+    fig, axes = plt.subplots(3, len(REVISIONS), figsize=(7.5 * len(REVISIONS), 8.2), sharex=True, sharey="row",
                              gridspec_kw=dict(height_ratios=[1.2, 1, 1]))
     for col, revision in enumerate(REVISIONS):
         rows, _ = runs[revision]

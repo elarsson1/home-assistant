@@ -204,6 +204,8 @@ consider the load (outdoor or radiant duty) as well as the room.
 
 ## 5. Candidate controller adjustments (to test in the simulator first)
 
+> **2026-12-11:** 1 and 2 are applied as revision 6.2 (deadband 0.75; see the design doc, section 12). 3 made no difference in simulation and is dropped for now; 4 and 5 wait for the floor-frame fix in the simulator.
+
 None of these is applied. They are listed with what the simulator, now refit
 ([calibration doc](heat_stage_sim_calibration_2026-12-11.md)), has to show before
 any of them goes to the controller.

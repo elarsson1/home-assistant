@@ -428,6 +428,7 @@ automation:
           # --- tunables ---
           freeze_protect_outdoor_temp: 20   # below this 24 h outdoor average, an idle heat pump rests in heat mode
           rest_droop: 3                     # ...this many F below setpoint
+          outdoor_missing_minutes: 120      # revision 6.2: while outdoor_temp is missing the heat pump keeps its mode (resting or off); after this long it rests
           recovery_start_error: 2           # enter recovery when room is this far below setpoint
           recovery_stop_error: 1            # recovery stops this far short of setpoint
           min_minutes_recovery: 15          # minimum time in recovery
@@ -453,6 +454,7 @@ automation:
           offset_max_deviation: 3           # ignore heat pump readings further than this from where we expect them
           # --- revision 6.1: the heat pump, in its own frame (its reading as HA shows it) ---
           heat_pump_min_minutes_between_changes: 10  # at most one heat pump setpoint change per this many minutes while it heats
+          heat_pump_command_deadband: 0.75  # revision 6.2: in assist, keep the heat pump setpoint until the wanted value is this far from it
           assist_start_bias: -0.5           # assist starts the level at head reading + tekmar gap + this
           level_rise_minutes_per_degree: 30    # the level rises 1 F per this many minutes while the room reads short
           level_settle_minutes_per_degree: 120 # ...falls 1 F per this many minutes while it reads at setpoint
@@ -475,6 +477,7 @@ automation:
           # --- tunables ---
           freeze_protect_outdoor_temp: -20
           rest_droop: 3
+          outdoor_missing_minutes: 120
           recovery_start_error: 2
           recovery_stop_error: 1
           min_minutes_recovery: 15
@@ -499,6 +502,7 @@ automation:
           offset_learning_rate: 0.05
           offset_max_deviation: 3
           heat_pump_min_minutes_between_changes: 10
+          heat_pump_command_deadband: 0.75
           assist_start_bias: -0.5
           level_rise_minutes_per_degree: 30
           level_settle_minutes_per_degree: 120
@@ -1367,6 +1371,12 @@ automation:
                     # the bottom it is satisfied. The inverter gets a steady
                     # target to modulate on instead of a call / satisfied
                     # switch every time the tekmar reading flickers.
+                    #
+                    # Revision 6.2: deadband. While the heat pump heats, its
+                    # setpoint stays where it is until the wanted value is
+                    # heat_pump_command_deadband away from it. Plain rounding
+                    # stepped it 67 <-> 68 <-> 69 as the level wandered around
+                    # x.5 (field eval 2026-12-11: 62 changes, 47 reversals).
                     - conditions:
                         - "{{ stage == 'assist' }}"
                       sequence:
@@ -1374,13 +1384,23 @@ automation:
                             heat_pump_nudge: >-
                               {{ zone.heat_pump_proportional_step if error >= 1
                                  else (-zone.heat_pump_over_step if error <= -1 else 0) }}
+                            heat_pump_wanted: >-
+                              {{ [[heat_pump_level + heat_pump_nudge, heat_pump_ref - zone.heat_pump_window_lag] | max,
+                                  heat_pump_ref + zone.heat_pump_window_lead] | min }}
+                            heat_pump_current: "{{ state_attr(zone.heat_pump, 'temperature') }}"
+                            heat_pump_command: >-
+                              {% if heat_pump_mode == 'heat' and is_number(heat_pump_current)
+                                    and (heat_pump_wanted - heat_pump_current | float) | abs
+                                        < zone.heat_pump_command_deadband | default(0.5) %}
+                                {{ heat_pump_current | float | round(0) | int }}
+                              {% else %}
+                                {{ heat_pump_wanted | round(0) | int }}
+                              {% endif %}
                         - action: script.hsc_set_heat_pump
                           data:
                             heat_pump: "{{ zone.heat_pump }}"
                             mode: heat
-                            setpoint: >-
-                              {{ ([[heat_pump_level + heat_pump_nudge, heat_pump_ref - zone.heat_pump_window_lag] | max,
-                                   heat_pump_ref + zone.heat_pump_window_lead] | min) | round(0) | int }}
+                            setpoint: "{{ heat_pump_command | int }}"
                             zone_id: "{{ zone.id }}"
                             min_minutes_between_changes: "{{ zone.heat_pump_min_minutes_between_changes }}"
 
@@ -1412,15 +1432,32 @@ automation:
                         freeze_threshold: >-
                           {{ zone.freeze_protect_outdoor_temp
                              + (2 if heat_pump_mode == 'heat' else 0) }}
+                        # Revision 6.2: the 24 h average goes unavailable with
+                        # its sensor, at every restart and in 10-30 minute
+                        # dropouts (field eval 2026-12-11: 6 needless turn-ons
+                        # when 6.1 rested on a missing reading). While it is
+                        # missing the heat pump keeps the mode it has: resting
+                        # stays resting, off stays off. Once it has been missing
+                        # for outdoor_missing_minutes, rest.
+                        outdoor_missing_long: >-
+                          {% set source = expand(zone.outdoor_temp) | first %}
+                          {{ not is_number(outdoor_temp)
+                             and (source is not defined or source is none
+                                  or (now() - source.last_changed).total_seconds() / 60
+                                     >= zone.outdoor_missing_minutes | default(120)) }}
+                        rest_wanted: >-
+                          {%- if is_number(outdoor_temp) %}{{ outdoor_temp | float < freeze_threshold }}
+                          {%- else %}{{ outdoor_missing_long or heat_pump_mode == 'heat' }}{% endif -%}
 
                     - choose:
-                        # Freeze-risk weather (or outdoor reading missing): rest
-                        # the heat pump in heat mode a little below setpoint, so
-                        # it is a safety net if Home Assistant goes down.
+                        # Freeze-risk weather: rest the heat pump in heat mode a
+                        # little below setpoint, so it is a safety net if Home
+                        # Assistant goes down (with the outdoor reading missing:
+                        # see rest_wanted).
                         # Revision 6.1: no offset, so a constant room setpoint
                         # gives the resting heat pump a constant setpoint.
                         - conditions:
-                            - "{{ not is_number(outdoor_temp) or outdoor_temp < freeze_threshold }}"
+                            - "{{ rest_wanted }}"
                           sequence:
                             - action: script.hsc_set_heat_pump
                               data:

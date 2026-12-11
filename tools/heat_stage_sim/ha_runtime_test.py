@@ -4,7 +4,7 @@ Boots Home Assistant in-process with packages/heat_stage_controller.yaml and
 stand-in entities under the same entity IDs (generic thermostats for the
 Mitsubishi heads and the tekmar air and floor entities, template sensors for
 the room and outdoor readings), then drives the actual automation through the
-revision 6.1 cases and checks the stage, heat pump and floor minimum after each
+revision 6.1 and 6.2 cases and checks the stage, heat pump and floor minimum after each
 run. Time-based rules are exercised by back-dating the helper timestamps.
 
 The simulator checks the logic; this checks that the YAML and its templates
@@ -405,7 +405,71 @@ async def main(config_dir):
     check("future last-change stamp does not block a change (recovery 63 + 2 = 65)", s["stage"] == "recovery"
           and s["hp_sp"] == 65, s)
 
-    # 18. Den disabled throughout: untouched
+    # 18. Revision 6.2: assist deadband. Head in heat at 64, room at setpoint
+    # (no nudge): a level of 64.6 is under 0.75 F from 64 and holds it,
+    # where plain rounding would have sent 65; 64.8 moves it to 65.
+    await call("climate", "set_temperature", {"entity_id": "climate.living_room_radiant", "temperature": 65})
+    await setn("input_number.t_outdoor", 32)
+    await setn("input_number.t_living_room_room", 65)
+    await setn("input_number.t_living_room_hp", 64)
+    await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room", "hvac_mode": "heat"})
+    await call("climate", "set_temperature", {"entity_id": "climate.living_room", "temperature": 64})
+    await stage("assist", minutes_ago=30)
+    await set_ago(f"input_datetime.hsc_{lr}_last_short", 5)
+    await setn(f"input_number.hsc_{lr}_hp_level", 64.6)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("deadband: level 64.6 holds the setpoint at 64 (rounding would send 65)", s["stage"] == "assist"
+          and s["hp_sp"] == 64, s)
+    await setn(f"input_number.hsc_{lr}_hp_level", 64.8)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("deadband: level 64.8 moves it to 65", s["stage"] == "assist" and s["hp_sp"] == 65, s)
+
+    # 19. Revision 6.2: outdoor reading missing. While the 24 h average is
+    # missing the heat pump keeps its mode; after outdoor_missing_minutes it
+    # rests. Radiant only, room at setpoint.
+    outdoor = "sensor.outside_gw3000b_outdoor_temp_24h_average"
+    await stage("radiant_only", minutes_ago=600)
+    await setn(f"input_number.hsc_{lr}_integral", 0)
+    await setn("input_number.t_living_room_room", 65)
+    # 19a. Heat pump off (mild, 32 F), a blip: stays off
+    await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room", "hvac_mode": "off"})
+    await set_ago(stamp, 11)
+    hass.states.async_set(outdoor, "unavailable")
+    await run()
+    s = st()
+    check("outdoor blip, heat pump off: stays off", s["hp_mode"] == "off", s)
+    # 19b. Freeze-risk weather (10 F): resting at 62; a blip: keeps resting
+    await setn("input_number.t_outdoor", 10)
+    await run()
+    s = st()
+    check("freeze rest before the blip (62)", s["hp_mode"] == "heat" and s["hp_sp"] == 62, s)
+    hass.states.async_set(outdoor, "unavailable")
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("outdoor blip, heat pump resting: keeps resting at 62", s["hp_mode"] == "heat" and s["hp_sp"] == 62, s)
+    # 19c. Heat pump off, reading missing for 150 minutes: rests, as 6.1 did
+    await setn("input_number.t_outdoor", 32)
+    await run()
+    await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room", "hvac_mode": "off"})
+    await set_ago(stamp, 11)
+    # (a changed state, so last_changed takes the back-dated timestamp)
+    long_ago = dt_util.now() - timedelta(minutes=150)
+    hass.states.async_set(outdoor, "unknown", timestamp=long_ago.timestamp())
+    await hass.async_block_till_done()
+    changed = hass.states.get(outdoor).last_changed
+    await run()
+    s = st()
+    check("outdoor missing for 150 minutes, heat pump off: rests at 62 (last_changed %s)" % changed,
+          s["hp_mode"] == "heat" and s["hp_sp"] == 62, s)
+    await call("climate", "set_hvac_mode", {"entity_id": "climate.living_room", "hvac_mode": "off"})
+    await setn("input_number.t_outdoor", 32)
+
+    # 20. Den disabled throughout: untouched
     d = st("den")
     check("den disabled: untouched", d["hp_mode"] == "off" and d["floor_min"] == 0, d)
 

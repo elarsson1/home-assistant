@@ -35,7 +35,7 @@ from simulator import simulate
 from heat_pump_eval import heat_pump_metrics, cases, HEAD_MODELS
 from scenarios import WINTER_SCENARIOS
 
-REVISIONS = ("5.2", "6", "6.1")
+REVISIONS = ("5.2", "6.1", "6.2")
 REALISTIC = dict(MITSUBISHI_TABLE=True, HEATING_SENSOR_SHIFT=-1.0)
 CONDITIONS = {"idealized head": {}, "realistic": REALISTIC,
               "realistic, reads warmer while heating": dict(MITSUBISHI_TABLE=True, HEATING_SENSOR_SHIFT=1.0)}
