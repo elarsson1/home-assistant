@@ -105,6 +105,9 @@ def anchored_true_temp(tekmar, ag_pts, ts):
             ag_t = interp_at(ag_pts, [t])[0]
             if ag_t is not None:
                 anchors.append((t, (a + b) / 2 - ag_t))
+    if anchors and ts and ts[0] < anchors[0][0]:
+        # hold the first anchor's offset back to the start of the window
+        anchors = [(ts[0], anchors[0][1])] + anchors
     off = interp_at(anchors, ts) if anchors else [None] * len(ts)
     return [None if (g is None or o is None) else g + o for g, o in zip(ag, off)], anchors
 

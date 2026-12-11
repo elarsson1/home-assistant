@@ -59,6 +59,16 @@ The controller part is exact. The room part is a three-node model with:
 
 On 2026-12-05 it was calibrated against a week of field data: `SUPPLY_TO_FLOOR` went from 0.7 to 0.95, and the mass node was added (see `docs/heat_stage_sim_calibration_2026-12-05.md`). The calibration is based on mild weather and a single heat-pump event, so timings are still approximate. It does not model the extra swing seen at the tekmar's own sensor, and it does not simulate the Den.
 
-`heat_pump_model=UNCALIBRATED_MODEL` (from `simulator`) runs the earlier two-node model, row for row as before.
+On 2026-12-11 it was recalibrated on two weeks of data, including 70 °F days, outdoor temperatures down to 40 °F and eight heat-pump episodes (see `docs/heat_stage_sim_calibration_2026-12-11.md`). The changes:
+- a fast mass node (furnishings, about 0.7 h);
+- a slower building mass that the rest of the house's own zones heat toward the setpoint (`HOUSE_HEATING`);
+- an integrating tekmar air loop (`AIR_LOOP_INTEGRAL`);
+- heat-pump output refit to 81.
 
-`field_eval.py` summarizes pulled HA history. `calibrate_room.py` fits the room model to it. The retrieval itself is described in `docs/heat_stage_data_sources.md`. The model's assumptions are listed in the scenarios doc under "How the simulation works".
+The simulated floor is still a few °F off the field probe, so floor-minimum values and stage-transition counts are approximate.
+
+Older models, passed as `heat_pump_model` (from `simulator`), each run row for row as before:
+- `CALIBRATION_2026_12_05` runs the first calibration.
+- `UNCALIBRATED_MODEL` runs the original two-node model.
+
+`field_eval.py` summarizes pulled HA history. `calibrate_room.py` fits the room model to it, over the windows in `calibration_segments.txt`. The retrieval itself is described in `docs/heat_stage_data_sources.md`. The model's assumptions are listed in the scenarios doc under "How the simulation works".

@@ -1,0 +1,32 @@
+HA log findings, window 2026-12-05T00:00-05:00 -> 2026-12-11T08:50-05:00
+Source: ha_get_logs source=system_service slug=core hours_back=160 (journal read 2026-12-04T21:56Z -> 2026-12-11T13:56Z),
+search terms (case-sensitive): hsc, HSC, heat_stage, kumo, Kumo, custom_components.kumo, tekmar, Tekmar, watts, Watts, navien,
+"custom integration", "Timeout issuing request". window_complete=true for all.
+
+hsc / HSC / heat_stage: 0 lines.  tekmar / Tekmar: 0 lines.
+watts: only the loader "custom integration watts_home not tested" warning (17 lines, one per start/config check). No errors.
+
+HA restarts (inferred from loader warnings followed by integration setup lines), local time:
+  12-05 00:18, 00:48, 08:42, 13:47, 14:24
+  12-07 15:29, 20:01, 20:03
+  12-08 21:32
+  12-10 19:03, 19:24, 19:29
+  = 12 starts.  Additional loader-only bursts with no setup (likely config checks): 12-05 00:16, 00:18:21, 08:41:16, 12-07 15:28, 12-08 21:32:22.
+
+navien (navien_water_heater):
+  - Daily at 02:00:00 local, every day 12-05..12-11: ERROR "Connection Lost Event: DisconnectEvent: Disconnected from Navilink server"
+    + WARNING "Connection to AWS IOT Navilink server reset, reconnecting in 15 seconds" (7 pairs). Matches the known ~15 s daily blip.
+  - Per restart: 3 deprecation warnings (target_temperature/current_temperature/temperature_unit, removal in 2027.11). Cosmetic.
+
+kumo (custom_components.kumo / pykumo), errors in window = 61 coordinator ERRORs
+"Error fetching kumo_... data: Failed to update Kumo device: <room>":
+  Living Room 47, Master Bedroom 9, Guest Room 3, Den 2.
+  Each is preceded by pykumo WARNING "Timeout issuing request http://<unit ip>/api ... connect timeout=1.2",
+  "Error retrieving status from {}: 'r'" and ~12 "Did not get <field> from {}" lines (empty status), so 'kumo' matches
+  1707 lines in total (search returns the newest 500 only).
+  Living Room clusters: 12-05 12:43-13:04 (2) and 18:29-23:33 (8), 12-06 00:51-19:42 (9), 12-07 00:40-02:51 (4) and
+  15:24-22:04 (10, around the 15:29 restart), 12-08 10:23-20:21 (4), 12-09 01:15-08:57 (4), 12-10 00:32-18:59 (6).
+  12-09 08:45-09:01: all four units failed within 16 min (network-wide blip).
+  WARNING "Kumo Living Room not setting target temperature for mode off" x4: 12-06 20:20, 12-08 01:30, 12-09 23:48, 12-10 00:40.
+
+No errors from template/automation/input_* related to the heat-stage controller were found.

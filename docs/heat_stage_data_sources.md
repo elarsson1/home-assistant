@@ -18,6 +18,9 @@ All times in these docs and in `field_eval.py` output are HA local time.
 The first pull and evaluation (week of 2026-11-28) are in
 `data/heat_stage/2026-11-28_2026-12-05/` and
 [heat_stage_controller_field_eval_2026-12-05.md](heat_stage_controller_field_eval_2026-12-05.md).
+The second (week of 2026-12-05, 70 °F from 12-06 17:00, outdoors to 40 °F) is in
+`data/heat_stage/2026-12-05_2026-12-11/` and
+[heat_stage_controller_field_eval_2026-12-11.md](heat_stage_controller_field_eval_2026-12-11.md).
 
 
 ## 1. Entity inventory
@@ -266,7 +269,9 @@ A tool result above a size threshold is saved by the harness to
 which python3 can parse directly.  Smaller results come back inline, and then
 the agent would have to retype the values.  The threshold was inconsistent:
 results up to about 48 KB came back inline, while 49.6 KB and larger were
-saved.  Rows are about 115–120 chars without attributes, about 250 with
+saved.  In the second pull every result was 117 KB or more and all were
+saved, including combined offset-0 calls of 250–960 KB (four climate entities
+with attributes: 959 KB).  Rows are about 115–120 chars without attributes, about 250 with
 Tekmar attributes, and about 450 for the Mitsubishi.  So:
 
 - Use `limit=1000` pages.
@@ -280,6 +285,8 @@ Tekmar attributes, and about 450 for the Mitsubishi.  So:
   single-entity pages for the big ones.
 - If something still comes back inline, an agent can parse it from its own
   transcript (`<session>/subagents/agent-*.jsonl`) instead of retyping it.
+- The second pull took 2–10 calls per group (temps 8, Tekmar 2, climate 8,
+  helpers 3, boiler 10).
 
 ### Response format quirks
 
@@ -309,9 +316,31 @@ Tekmar attributes, and about 450 for the Mitsubishi.  So:
   midnight.
 - Long gaps in the outdoor series are unchanged values, not outages (HA
   records only changes).  Forward-fill them.
-- **All Navien entities go `unavailable` together for about 15 s every day
-  at about 02:00 local** and then re-report.  The re-report makes
-  slow entities such as the boiler setpoint look as if they changed daily.
+- **All Navien entities went `unavailable` together for about 15 s at about
+  02:00 local** every day through 12-08, then stopped (none on 12-09 to
+  12-11).  The re-report makes slow entities such as the boiler setpoint look
+  as if they changed daily.
+- **A state can be JSON `null`**, not a string (once, on the 24 h outdoor
+  average).  Write it as an empty state; `float(s)` on it crashes.
+- The MHK2 (`sensor.living_room_current_tempterature`) marks gaps as
+  `unknown`, not `unavailable`; skip both.  Tekmar air, floor and
+  `heat_today` go `unavailable` at the same second on Tekmar reconnects
+  (the MHK2 doesn't).
+- **The GW3000B outdoor sensors go `unavailable` at every HA restart, and in
+  sensor dropouts of 10–30 min** (five on 12-09 22:11 → 12-10 01:21).  The
+  24 h average goes with them, and the controller rests the heat pump in heat
+  when it is not a number (field eval 2026-12-11 §3.4).
+- `climate.living_room_radiant_floor`: a target `temperature` of 0 means no
+  floor minimum; its idle `hvac_action` is `idle` (the air zones use `off`).
+- Setpoints can flicker within one minute (den 65 → 70 → 65 → 70 at 12-06
+  17:00).  Collapse changes less than a minute apart.
+- **Kumo reports late.**  A heat pump setpoint write shows up in
+  `climate.living_room` 5–75 s after the controller sent it, so gaps between
+  Kumo setpoint changes can look shorter than the rate limit.  Measure the
+  rate limit on `input_datetime.hsc_living_room_hp_last_change` rows.  The
+  Mitsubishi's `temperature` attribute is blank while it is off.
+- Python's `csv.writer` writes CRLF line endings.  Strip `\r` before using
+  line-based shell tools on the CSVs.
 - The boiler's supply − return difference is only 0.4–2 °F at 6.5% minimum
   fire.  It cannot measure the heat delivered to the slab.
 - No solar radiation, UV or illuminance entity exists for the GW3000B among
@@ -324,7 +353,12 @@ Tekmar attributes, and about 450 for the Mitsubishi.  So:
 restart, and the structured / time-window modes need the missing
 `ha_mcp_tools` component.  For a week, use `source="system_service"`,
 `slug="core"`, `hours_back=<n>` with `search` (case-sensitive, limit at most
-500, newest first).  Restarts show up as loader warnings.
+500, newest first).  `start_time` / `end_time` fail with
+COMPONENT_NOT_INSTALLED.  The 500-line cap keeps only the newest lines, so
+search narrowly: `kumo` matched 1,707 lines and reached back only 3 days,
+while `custom_components.kumo` (66 lines) covered the week.  Restarts show up
+as loader warnings followed by integration setup lines (e.g. the Navien
+deprecation warnings); a loader burst without setup lines is a config check.
 
 ### Time alignment
 
@@ -352,6 +386,12 @@ and pass the deploy time to `field_eval.py --split`.
 
 
 ## 6. RoomModel parameters to tune
+
+Second calibration (both weeks, to 2026-12-11):
+[heat_stage_sim_calibration_2026-12-11.md](heat_stage_sim_calibration_2026-12-11.md).
+It added a fast mass node, an integrating Tekmar air loop and rest-of-house
+heating of the slow node, refit the heat pump output, and replays the field's
+outdoor and setpoint history through the full simulator as a check.
 
 First calibration (week of 2026-11-28):
 [heat_stage_sim_calibration_2026-12-05.md](heat_stage_sim_calibration_2026-12-05.md),

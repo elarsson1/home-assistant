@@ -567,7 +567,11 @@ class RoomModel:
         floor: FLOOR_CAPACITY dTf/dt = Q_floor - FLOOR_TO_ROOM (Tf - Tr)
         room:  ROOM_CAPACITY  dTr/dt = FLOOR_TO_ROOM (Tf - Tr) - (Tr - To)
                                        - MASS_COUPLING (Tr - Tm) + Q_hp + Q_gains
+                                       - FAST_MASS_COUPLING (Tr - Tm2)
         mass:  MASS_CAPACITY  dTm/dt = MASS_COUPLING (Tr - Tm)
+                                       + HOUSE_HEATING max(0, setpoint - Tm)
+                                       - HOUSE_LOSS (Tm - To)
+        fast mass: FAST_MASS_CAPACITY dTm2/dt = FAST_MASS_COUPLING (Tr - Tm2)
 
     FLOOR_TO_ROOM = 1 / 0.6, so the floor needed to hold the room is
     Tr + 0.6 (Tr - To), the same form as the k formula in the design notes.
@@ -575,19 +579,35 @@ class RoomModel:
     The building-mass node (furniture, walls and the open connection to the
     rest of the house) and SUPPLY_TO_FLOOR were calibrated against the field
     data of the week of 2026-11-28 (docs/heat_stage_sim_calibration_2026-12-05.md).
-    UNCALIBRATED_MODEL, passed as heat_pump_model to simulate(), restores the
-    model as it was before (no mass node, SUPPLY_TO_FLOOR 0.7).
+    The fast mass node (furnishings and surfaces, time constant ~0.7 h), the
+    refit slow mass and HEAT_PUMP_FULL_OUTPUT come from both weeks to
+    2026-12-11, heat pump episodes included
+    (docs/heat_stage_sim_calibration_2026-12-11.md).
+    Passed as heat_pump_model to simulate(): CALIBRATION_2026_12_05 restores
+    the one-mass model of the first calibration, UNCALIBRATED_MODEL the model
+    before any calibration (no mass, SUPPLY_TO_FLOOR 0.7, heat pump 45).
     """
     ROOM_LOSS = 1.0
     FLOOR_TO_ROOM = 1 / 0.6        # field data: holds (steady-state ratio 0.58-0.63)
     FLOOR_CAPACITY = 20.0          # hours x heat units per degree; floor time constant 12 h holds
     ROOM_CAPACITY = 6.0            # the air; not identifiable from slow data, kept
-    SUPPLY_TO_FLOOR = 0.95         # heat transfer from the supply water when calling (was 0.7)
-    MASS_COUPLING = 7.0            # room air <-> building mass, in room-loss units
-    MASS_CAPACITY = 130.0          # building mass; time constant 130 / 7 = about 18 h
-    HEAT_PUMP_FULL_OUTPUT = 45.0   # about 1.2 x the loss at 30 F outdoors
+    SUPPLY_TO_FLOOR = 0.90         # heat transfer from the supply water when calling (was 0.7, then 0.95)
+    MASS_COUPLING = 5.35           # room air <-> building mass, in room-loss units (was 7)
+    MASS_CAPACITY = 225.0          # building mass; time constant 225 / 5.35 = about 42 h (was 18 h)
+    HOUSE_HEATING = 10.0           # the slow node is mostly the rest of the house: its own zones heat it
+                                   # toward the same setpoint, at this many units per F short (0: passive mass)
+    HOUSE_LOSS = 0.0               # the rest of the house's own loss to outdoor, in room-loss units per F
+    FAST_MASS_COUPLING = 40.5      # room air <-> fast mass (furnishings, surfaces)
+    FAST_MASS_CAPACITY = 29.4      # time constant 29.4 / 40.5 = about 0.7 h
+    HEAT_PUMP_FULL_OUTPUT = 81.0   # fitted with the fast mass, which absorbs much of it (was 45)
     HEAT_PUMP_SENSOR_OFFSET = -1.5 # the MHK2 reads this much below the tekmar
     TEKMAR_CYCLE_MINUTES = 14
+    # tekmar air loop: proportional, 100% at 1.5 F below setpoint and 0% at
+    # 1.5 F above, around a base duty. The field data (2026-12-11) show hourly
+    # duty following the load (setpoint - outdoor), not the room error, so the
+    # base duty integrates the error (per F per hour) and settles where the
+    # load needs it. 0 gives the earlier fixed 50% base.
+    AIR_LOOP_INTEGRAL = 0.2        # base duty per F of error per hour (fitted to both weeks' replays)
     # The head's own thermostat. Not observable (the Kumo entity's heating /
     # idle status is derived from the setpoint, not reported by the unit), so
     # these are guesses; run_sweeps varies them.
@@ -611,6 +631,7 @@ class RoomModel:
         self.room_temp = room_temp
         self.floor_temp = floor_temp
         self.mass_temp = room_temp
+        self.fast_mass_temp = room_temp
         self.floor_heat = 0.0          # lagged heat into the floor
         self.heat_pump_heat = 0.0      # lagged heat pump output
         self.navien_boost = 0.0        # supply temperature added by Navien boost
@@ -622,6 +643,7 @@ class RoomModel:
         self.room_sensor_noise = 0.0
         self.heat_pump_sensor_noise = 0.0
         self.duty = 0.0
+        self.air_loop_base = 0.5       # tekmar air loop base duty (integral)
         self.heat_pump_setpoint_changes = 0  # writes while in heat mode, and turn-ons
         self.sensor_shift = 0.0
         self.current_minute = -10_000
@@ -706,10 +728,13 @@ class RoomModel:
         self.room_sensor_noise = 0.9 * self.room_sensor_noise + self.random.gauss(0, 0.04)
         self.heat_pump_sensor_noise = 0.9 * self.heat_pump_sensor_noise + self.random.gauss(0, 0.04)
 
-        # tekmar 561: proportional air loop (100% at 1.5 F below setpoint,
-        # 50% at setpoint, 0% at 1.5 F above, on the unrounded temperature)
-        # and the floor loop; it calls when either asks
-        air_loop_duty = max(0.0, min(1.0, 0.5 + (self.setpoint - (self.room_temp + self.room_sensor_noise)) / 3))
+        # tekmar 561: air loop (proportional, 1.5 F either side of a base
+        # duty that integrates the error; see AIR_LOOP_INTEGRAL) on the
+        # unrounded temperature, and the floor loop; it calls when either asks
+        air_error = self.setpoint - (self.room_temp + self.room_sensor_noise)
+        air_loop_duty = max(0.0, min(1.0, self.air_loop_base + air_error / 3))
+        if self.AIR_LOOP_INTEGRAL and self.floor_temp < FLOOR_SENSOR_CAP:
+            self.air_loop_base = max(0.0, min(1.0, self.air_loop_base + self.AIR_LOOP_INTEGRAL * air_error / 60))
         duty = max(air_loop_duty, self.floor_loop_duty())
         if self.floor_temp >= FLOOR_SENSOR_CAP:
             duty = 0.0
@@ -754,17 +779,26 @@ class RoomModel:
         hours = 1 / 60
         floor_change = (self.floor_heat - self.FLOOR_TO_ROOM * (self.floor_temp - self.room_temp)) / self.FLOOR_CAPACITY
         mass_flow = self.MASS_COUPLING * (self.room_temp - self.mass_temp)
+        fast_mass_flow = self.FAST_MASS_COUPLING * (self.room_temp - self.fast_mass_temp)
         room_change = (self.FLOOR_TO_ROOM * (self.floor_temp - self.room_temp)
                        - self.ROOM_LOSS * (self.room_temp - outdoor)
-                       - mass_flow
+                       - mass_flow - fast_mass_flow
                        + self.heat_pump_heat + gains) / self.ROOM_CAPACITY
         self.floor_temp += floor_change * hours
         self.room_temp += room_change * hours
-        self.mass_temp += mass_flow / self.MASS_CAPACITY * hours
+        house_heat = (self.HOUSE_HEATING * max(0.0, self.setpoint - self.mass_temp)
+                      - self.HOUSE_LOSS * (self.mass_temp - outdoor))
+        self.mass_temp += (mass_flow + house_heat) / self.MASS_CAPACITY * hours
+        self.fast_mass_temp += fast_mass_flow / self.FAST_MASS_CAPACITY * hours
 
 
-# The room model before the 2026-12-05 calibration, for comparisons
-UNCALIBRATED_MODEL = dict(SUPPLY_TO_FLOOR=0.7, MASS_COUPLING=0.0)
+# Earlier room models, for comparisons (pass as heat_pump_model; they can be
+# combined with other overrides: dict(CALIBRATION_2026_12_05, **REALISTIC))
+CALIBRATION_2026_12_05 = dict(SUPPLY_TO_FLOOR=0.95, MASS_COUPLING=7.0, MASS_CAPACITY=130.0,
+                              FAST_MASS_COUPLING=0.0, HEAT_PUMP_FULL_OUTPUT=45.0,
+                              AIR_LOOP_INTEGRAL=0.0, HOUSE_HEATING=0.0)
+UNCALIBRATED_MODEL = dict(SUPPLY_TO_FLOOR=0.7, MASS_COUPLING=0.0, FAST_MASS_COUPLING=0.0,
+                          HEAT_PUMP_FULL_OUTPUT=45.0, AIR_LOOP_INTEGRAL=0.0, HOUSE_HEATING=0.0)
 
 
 def simulate(schedule, minutes, mode="full", warmup_minutes=36 * 60, initial=(68, 80),
@@ -788,6 +822,7 @@ def simulate(schedule, minutes, mode="full", warmup_minutes=36 * 60, initial=(68
     # constant is too slow for the warm-up to settle it from `initial`
     # (no effect with UNCALIBRATED_MODEL, where the mass is decoupled)
     room.mass_temp = room.setpoint
+    room.fast_mass_temp = room.setpoint
     previous_room_reading = room.room_reading
 
     for minute in range(-warmup_minutes, minutes):

@@ -1,5 +1,10 @@
 # Simulator room and floor model against field data, week of 2026-11-28
 
+> Superseded in part by [heat_stage_sim_calibration_2026-12-11.md](heat_stage_sim_calibration_2026-12-11.md),
+> which refits these parameters on two weeks of data and adds a fast mass node, an
+> integrating Tekmar air loop and rest-of-house heating. `CALIBRATION_2026_12_05` in
+> `simulator.py` reproduces the model described here.
+
 This note checks the thermal model in `tools/heat_stage_sim/simulator.py`
 (`RoomModel`) against a week of Living Room history. Suggestions 1 and 2 in
 section 3 have been applied to the simulator; section 5 has the
