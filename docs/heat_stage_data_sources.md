@@ -21,6 +21,9 @@ The first pull and evaluation (week of 2026-11-28) are in
 The second (week of 2026-12-05, 70 °F from 12-06 17:00, outdoors to 40 °F) is in
 `data/heat_stage/2026-12-05_2026-12-11/` and
 [heat_stage_controller_field_eval_2026-12-11.md](heat_stage_controller_field_eval_2026-12-11.md).
+The third (week of 2026-12-11, controller 6.2, a 60 °F and a 37 °F spell) is in
+`data/heat_stage/2026-12-11_2026-12-18/` and
+[heat_stage_controller_field_eval_2026-12-18.md](heat_stage_controller_field_eval_2026-12-18.md).
 
 
 ## 1. Entity inventory
@@ -317,8 +320,8 @@ Tekmar attributes, and about 450 for the Mitsubishi.  So:
 - Long gaps in the outdoor series are unchanged values, not outages (HA
   records only changes).  Forward-fill them.
 - **All Navien entities went `unavailable` together for about 15 s at about
-  02:00 local** every day through 12-08, then stopped (none on 12-09 to
-  12-11).  The re-report makes slow entities such as the boiler setpoint look
+  02:00 local** on most nights (none on 12-09 to 12-11 and 12-13), and now
+  and then at other times.  The re-report makes slow entities such as the boiler setpoint look
   as if they changed daily.
 - **A state can be JSON `null`**, not a string (once, on the 24 h outdoor
   average).  Write it as an empty state; `float(s)` on it crashes.
@@ -339,6 +342,14 @@ Tekmar attributes, and about 450 for the Mitsubishi.  So:
   Kumo setpoint changes can look shorter than the rate limit.  Measure the
   rate limit on `input_datetime.hsc_living_room_hp_last_change` rows.  The
   Mitsubishi's `temperature` attribute is blank while it is off.
+- **Restarts don't show in `automation.*` history** with
+  `minimal_response=true`: same-state rows are dropped, so only reloads
+  (`unavailable`) appear.  Take restarts from the HA log.
+- The Tekmar can stay `unavailable` for longer than a blip (13 min on 12-13
+  19:56, a network outage), and the MHK2 can report a false value meanwhile
+  (82 °F).  The AirGradient has `unavailable` blips of 1-3 min.
+- `heat_today` has no rows on a day without heating (12-15); forward-fill
+  from the midnight reset.
 - Python's `csv.writer` writes CRLF line endings.  Strip `\r` before using
   line-based shell tools on the CSVs.
 - The boiler's supply − return difference is only 0.4–2 °F at 6.5% minimum

@@ -71,4 +71,4 @@ Older models, passed as `heat_pump_model` (from `simulator`), each run row for r
 - `CALIBRATION_2026_12_05` runs the first calibration.
 - `UNCALIBRATED_MODEL` runs the original two-node model.
 
-`field_eval.py` summarizes pulled HA history. `calibrate_room.py` fits the room model to it, over the windows in `calibration_segments.txt`. The retrieval itself is described in `docs/heat_stage_data_sources.md`. The model's assumptions are listed in the scenarios doc under "How the simulation works".
+`field_eval.py` summarizes pulled HA history. `field_episodes.py` lists its assist runs, audits each heat pump command against the controller's rule, and prints traces. `field_replay.py` runs the simulator on the field's weather and setpoints and compares the two. `calibrate_room.py` fits the room model to it, over the windows in `calibration_segments.txt`. The retrieval itself is described in `docs/heat_stage_data_sources.md`. The model's assumptions are listed in the scenarios doc under "How the simulation works".

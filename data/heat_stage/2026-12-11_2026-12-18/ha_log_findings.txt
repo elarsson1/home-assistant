@@ -1,0 +1,48 @@
+HA log findings, window 2026-12-11T00:00-05:00 -> 2026-12-18T18:00-05:00.  All times local (America/New_York, -05:00).
+Source: ha_get_logs source=system_service slug=core hours_back=192 (journal read 2026-12-10 18:09 -> 2026-12-18 18:09).
+The log covers the whole window (window_complete=true on every search).  Counts below are for the window only.
+Search terms (case-sensitive): hsc, heat_stage, "Heat stage", components.automation, helpers.template, input_, custom_components.kumo,
+"Timeout issuing request", watts, ekmar, navien, components.airgradient, ecowitt, "custom integration", s6-, " ERROR " (newest 500 of 1693 only).
+
+hsc / heat_stage / "Heat stage" / components.automation / input_: 0 lines.  tekmar / Tekmar: 0 lines.  ecowitt: 0 lines.
+helpers.template: 1 line, 12-11 13:28:59 "'zone' is undefined when rendering '{{ zone.id }}'" (names no automation; source not identified).
+
+HA restarts (loader warnings followed by integration setup lines; helper entities re-created at the same times):
+  12-12 09:10:13
+  12-13 08:34:02
+  12-13 21:01:55
+  12-15 21:07:54
+  = 4 starts.  Loader-only bursts with no setup (likely config checks): 12-12 09:09:19, 12-13 08:33:27, 12-13 21:01:01, 12-15 21:07:07 and 21:07:12.
+  Last restart before the window: 12-10 19:29:49.
+
+Automation reloads (automation.heat_stage_controller on -> unavailable -> on; reloads are not logged):
+  12-11 10:20:38   (the only one in the window)
+
+Candidate deploy times for revision 6.2 (commit 43c900f3, 12-11 10:19:43):
+  1. 12-11 10:20:38 automation reload, 55 s after the commit.  First controller run after it: 10:25:00.
+  2. 12-12 09:10:13 HA restart, the next one (only if the reload did not yet have the new file).
+  The history and logs do not show which revision was running; the reload is the earliest possible time.
+
+watts (watts_home): 1 ERROR, 12-13 19:44:49 "Unexpected error fetching watts_home data" (network outage, below).
+  Otherwise only the loader "custom integration watts_home not tested" warnings.
+
+navien (navien_water_heater): 12 connection losses, each ERROR + WARNING "... reset, reconnecting in 15 seconds":
+  - Daily at 02:00:00, 12-11..12-18 (8): "Connection Lost Event: DisconnectEvent".
+  - 12-13 19:44:49 (network outage).
+  - 12-16 18:54:33, 12-16 19:54:32, 12-17 01:16:02: "Poll MQTT Server: disconnectTimeoutException" after a publish timeout.
+  - Per restart: 3 deprecation warnings (removal in 2027.11).  Cosmetic.
+
+kumo: 52 coordinator ERRORs "Failed to update Kumo device: <room>":
+  Living Room 31, Master Bedroom 14, Den 4, Guest Room 3.
+  73 pykumo "Timeout issuing request" WARNINGs: Living Room 39, Master Bedroom 18, Den 10, Guest Room 6.  There are more timeouts than ERRORs
+  because an outage lasting several polls gets one ERROR, at its start.
+  Living Room ERRORs per day: 12-11 3, 12-12 8, 12-13 7, 12-14 3, 12-15 2, 12-16 2, 12-17 1, 12-18 5 (to 18:00).
+  Living Room runs of consecutive timeouts: 12-13 19:56-19:59, 12-16 08:00-08:03 and 08:21-08:23.
+  WARNING "Kumo Living Room not setting target temperature for mode off" x1: 12-17 12:20:05.
+
+Network-wide outage 12-13: at 19:44 all four Kumo units, both AirGradients, Watts, Navien, DNS and other devices failed together;
+  19:55-20:00 all four Kumo units and both AirGradients again.
+
+airgradient (not asked for, but it is the room sensor integration): 117 fetch ERRORs (nearly all timeouts), 10.70.4.52 73, 10.70.4.22 44.
+  Which address is the living room unit was not checked.
+  10.70.4.52 clusters: 12-14 12:24-17:41 (most of that day's 24), 12-17 14:36-15:07 and 20:25-22:25, 12-18 17:08-17:40.
