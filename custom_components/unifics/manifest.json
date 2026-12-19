@@ -2,11 +2,12 @@
   "domain": "unifics",
   "name": "Unifi Counter Sensor",
   "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/unifics",
+  "documentation": "https://github.com/elarsson1/unifics",
+  "issue_tracker": "https://github.com/elarsson1/unifics/issues",
   "requirements": ["pyunifi@git+https://github.com/finish06/pyunifi.git#egg=pyunifi"],
   "dependencies": [],
-  "codeowners": ["@clyra"],
+  "codeowners": ["@clyra", "@elarsson1"],
   "homeassistant": "2024.1.0",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "iot_class": "local_polling"
 }

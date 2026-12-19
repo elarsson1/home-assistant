@@ -4,7 +4,7 @@ add something useful here
 
 from datetime import timedelta
 import voluptuous as vol
-import async_timeout
+import asyncio
 import logging
 from homeassistant import config_entries, core
 from homeassistant.core import callback
@@ -73,7 +73,7 @@ async def async_setup_entry(
         control = api['client']
         async def async_update_data():
             """ fetch data from the unifi wrapper"""
-            async with async_timeout.timeout(10):
+            async with asyncio.timeout(10):
                 data = {}
                 data= await hass.async_add_executor_job(client_get_data, control)
                 return data
@@ -119,7 +119,7 @@ async def async_setup_platform(
         control = api['client']
         async def async_update_data():
             """ fetch data from the unifi wrapper"""
-            async with async_timeout.timeout(10):
+            async with asyncio.timeout(10):
                 data = {}
                 data= await hass.async_add_executor_job(client_get_data, control)
                 return data
