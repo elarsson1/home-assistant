@@ -398,6 +398,12 @@ and pass the deploy time to `field_eval.py --split`.
 
 ## 6. RoomModel parameters to tune
 
+Current calibration (19 days to 2026-12-18, one continuous run):
+[heat_stage_sim_calibration_2026-12-18.md](heat_stage_sim_calibration_2026-12-18.md).
+Use `calibrate_weeks.py --joined`, not short windows, and check the result
+with `field_replay.py`.  New pulls should adjoin the last one so the run can
+be extended (add the week to `WEEKS`).
+
 Second calibration (both weeks, to 2026-12-11):
 [heat_stage_sim_calibration_2026-12-11.md](heat_stage_sim_calibration_2026-12-11.md).
 It added a fast mass node, an integrating Tekmar air loop and rest-of-house

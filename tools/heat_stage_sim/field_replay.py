@@ -2,7 +2,13 @@
 
 Usage, from the repo root:
     python3 tools/heat_stage_sim/field_replay.py <data_dir> START END \\
-        [--variant NAME '{"revision": "6.2", "tunables": {...}, "model": {...}, "gains": 0}'] ...
+        [--variant NAME '{"revision": "6.3", "tunables": {...}, "model": {...}, "gains": 0, "preset": ""}'] ...
+
+The room, floor and building mass start (36 h before START) where the model
+itself puts them when run from 2026-11-29 on the measured calling state and
+heat pump commands; the mass is too slow to settle in the warm-up.  A variant
+with a preset (an earlier calibration, e.g. CALIBRATION_2026_12_11) starts it
+at the setpoint, as those models did.  Daytime sun is added as SUN units.
 
 START should have 36 h of history before it in the data (the warm-up), or the
 first value is held back.  gains is a constant heat gain in the simulator's units
@@ -10,6 +16,7 @@ first value is held back.  gains is a constant heat gain in the simulator's unit
 """
 import argparse
 import json
+import math
 import os
 import statistics as st
 import sys
@@ -17,10 +24,38 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import field_eval as F  # noqa: E402
 from field_episodes import Data  # noqa: E402
+import simulator  # noqa: E402
 from simulator import simulate  # noqa: E402
+from calibrate_weeks import DEFAULTS, Week  # noqa: E402
 
 REALISTIC = dict(MITSUBISHI_TABLE=True, HEATING_SENSOR_SHIFT=-1.0)
 WARMUP = 36 * 60
+SUN = 3.05                      # fitted with the 2026-12-18 calibration
+NAMES = dict(k_fr="FLOOR_TO_ROOM", Cf="FLOOR_CAPACITY", s2f="SUPPLY_TO_FLOOR", cap="FLOOR_WATER_AT_110",
+             slope="FLOOR_WATER_SLOPE", Cm="MASS_CAPACITY", h_m="MASS_COUPLING", Cm2="FAST_MASS_CAPACITY",
+             h_m2="FAST_MASS_COUPLING", house="HOUSE_HEATING", g_home="OCCUPIED_GAINS", Qhp="HEAT_PUMP_FULL_OUTPUT")
+START_MASS, START_FLOOR = -3.05, -0.83   # fitted offsets on 2026-11-29 14:30
+
+
+def sun(t):
+    h = ((t - 5 * 3600) % 86400) / 3600
+    return SUN * math.sin(math.pi * (h - 7) / 10) if 7 <= h <= 17 else 0.0
+
+
+_open_loop = {}
+
+
+def start_state(overrides, t):
+    """Room, floor and mass at time t from the open-loop run over all the data."""
+    key = json.dumps(overrides, sort_keys=True)
+    if key not in _open_loop:
+        p = dict(DEFAULTS, g_sun=SUN)
+        for name, const in NAMES.items():
+            p[name] = overrides.get(const, getattr(simulator.RoomModel, const))
+        w = Week.joined([1, 2, 3])
+        _open_loop[key] = (w.ts[0], w.run(p, START_FLOOR, START_MASS, full=True))
+    first, rows = _open_loop[key]
+    return rows[(t - first) // 60][:3] if 0 <= (t - first) // 60 < len(rows) else None
 
 
 def summary(name, stages, heat, hsp, error, room, sp, duty, floor):
@@ -71,13 +106,17 @@ def main():
     summary("field", [D.stage.at(t) for t in fts], heat, [D.hsp.at(t) for t in fts],
             [None if D.tek.at(t) is None else D.sp.at(t) - D.tek.at(t) for t in fts], room,
             [D.sp.at(t) for t in fts], [D.call.at(t) == "heating" for t in fts], [D.floor.at(t) for t in fts])
-    for name, spec in args.variant or [("sim 6.2", "{}")]:
+    for name, spec in args.variant or [("sim 6.3", "{}")]:
         spec = json.loads(spec)
         g = spec.get("gains", 0)
-        schedule = lambda m: dict(outdoor=out[m + WARMUP], setpoint=int(sps[m + WARMUP]), gains=g)
-        rows, _ = simulate(schedule, len(fts), warmup_minutes=WARMUP, initial=(sps[0], 75),
-                           revision=spec.get("revision", "6.2"), tunables=spec.get("tunables"),
-                           heat_pump_model=dict(REALISTIC, **spec.get("model", {})))
+        preset = spec.get("preset")
+        model = dict(getattr(simulator, preset) if preset else {}, **spec.get("model", {}))
+        state = None if preset else start_state(model, ts[0])
+        light = (lambda t: 0.0) if preset else sun
+        schedule = lambda m: dict(outdoor=out[m + WARMUP], setpoint=int(sps[m + WARMUP]), gains=g + light(ts[m + WARMUP]))
+        rows, _ = simulate(schedule, len(fts), warmup_minutes=WARMUP, initial=state[:2] if state else (sps[0], 75),
+                           revision=spec.get("revision", "6.3"), tunables=spec.get("tunables"),
+                           heat_pump_model=dict(REALISTIC, **model), initial_mass=state[2] if state else None)
         summary(name, [r["stage"] for r in rows], [r["heat_pump_mode"] == "heat" for r in rows],
                 [r["heat_pump_setpoint"] for r in rows], [r["setpoint"] - r["room_reading"] for r in rows],
                 [r["room_true"] for r in rows], [r["setpoint"] for r in rows],

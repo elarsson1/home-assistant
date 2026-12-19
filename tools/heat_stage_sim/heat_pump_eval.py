@@ -117,7 +117,7 @@ def main(tunables=None, revisions=REVISIONS, head_models=HEAD_MODELS):
         for key, schedule, minutes, warmup in cases():
             for revision in revisions:
                 rows, changes = simulate(schedule, minutes, warmup_minutes=warmup, revision=revision,
-                                         tunables=tunables if revision in ("6.1", "6.2") else None,
+                                         tunables=tunables if revision in ("6.1", "6.2", "6.3") else None,
                                          heat_pump_model=model)
                 print(line(key, revision, heat_pump_metrics(rows, changes)))
 

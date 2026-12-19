@@ -23,7 +23,7 @@ python3 tools/heat_stage_sim/field_replay.py $D 2026-12-13T17:00:00-05:00 2026-1
 - **No needless heat pump starts.** All 7 starts at 70 °F were recovery or assist. The outdoor sensors only dropped out for 16 s or less, so the new dropout rule has barely been tested.
 - **The floor is out of headroom at about 37-40 °F.** The learned floor level sat at the 85 °F cap most of 12-17 and 12-18. In colder weather the extra heat has to come from the heat pump.
 - **The simulator does not hold up at either end of the week** (§6), so it should not decide cold-weather tuning yet.
-- **Recommendation: no controller change this week.**
+- **Recommendation: no controller change this week.** *Updated the same day:* after the recalibration, the deadband is worth reverting; see the note in section 5.
 
 ## 2. Numbers
 
@@ -111,7 +111,11 @@ deadband: for example, acting on an over or short reading only after it has held
 some minutes. That trades against overshoot and needs a simulator that gets assist
 right in the cold.
 
+> **Update, after the recalibration of the same day:** on the corrected model the deadband does not cost nothing. It only helps in mild weather, and in the scenario suite it adds setpoint changes and takes 2 points of ±0.5 °F time. Recommended: back to 0.5 ([calibration 2026-12-18](heat_stage_sim_calibration_2026-12-18.md), section 5).
+
 ## 6. The simulator against this week
+
+> **Done since:** this led to the recalibration in [heat_stage_sim_calibration_2026-12-18.md](heat_stage_sim_calibration_2026-12-18.md). The cold spell now gives 12.3 h of assist and the warm spell 5% duty. This section describes the model before it.
 
 Same model and settings as the 2026-12-11 calibration, internal gains 0:
 

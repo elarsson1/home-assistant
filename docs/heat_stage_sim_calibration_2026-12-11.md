@@ -12,7 +12,7 @@ Week 2 added what week 1 lacked:
 - radiant duty of 60–74%;
 - 11 assist episodes, giving heat-pump rises and coasts to validate against.
 
-> **2026-12-18:** this calibration does not hold at either end of the following week: too much assist at 37-44 °F (31.5 h against 13.9 h) and too much radiant in the 60 °F spell. See [field eval 2026-12-18](heat_stage_controller_field_eval_2026-12-18.md), section 6.
+> **2026-12-18:** this calibration does not hold at either end of the following week: too much assist at 37-44 °F (31.5 h against 13.9 h) and too much radiant in the 60 °F spell. See [field eval 2026-12-18](heat_stage_controller_field_eval_2026-12-18.md), section 6. Superseded by [heat_stage_sim_calibration_2026-12-18.md](heat_stage_sim_calibration_2026-12-18.md); `CALIBRATION_2026_12_11` reproduces this model.
 
 ## 1. Summary
 

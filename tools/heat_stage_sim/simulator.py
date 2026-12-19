@@ -72,7 +72,8 @@ DEFAULT_TUNABLES = dict(
 
 # Tunables that differed in earlier revisions
 REVISION_TUNABLES = {
-    "6.2": {"heat_pump_command_deadband": 0.75},  # deployed 2026-12-11 (the outdoor-missing guard is not modeled)
+    "6.3": {},  # deadband back to 0.5: in the simulator the same as 6.1 (the outdoor-missing guard is not modeled)
+    "6.2": {"heat_pump_command_deadband": 0.75},  # deployed 2026-12-11
     "6.1": {},
     "6": {"assist_start_bias": 0},          # simulated candidate, never deployed
     "5.2": {},
@@ -81,10 +82,10 @@ REVISION_TUNABLES = {
     "4.1": {"rest_droop": 2, "freeze_protect_outdoor_temp": 30, "floor_max_lead": 1},
 }
 LADDER_REVISIONS = ("5", "5.1", "5.2")     # recovery hands off to assist, and so on
-RELEASE_REVISIONS = ("5.1", "5.2", "6", "6.1", "6.2")  # boost ends through the release stage
-LADDER_REVISIONS = LADDER_REVISIONS + ("6", "6.1", "6.2")
-TRIM_REVISIONS = ("6", "6.1", "6.2")             # heat pump PI loop in assist, rate limit, taper
-LEVEL_REVISIONS = ("6.1", "6.2")                 # the loop's I term is a level in the head's own frame
+RELEASE_REVISIONS = ("5.1", "5.2", "6", "6.1", "6.2", "6.3")  # boost ends through the release stage
+LADDER_REVISIONS = LADDER_REVISIONS + ("6", "6.1", "6.2", "6.3")
+TRIM_REVISIONS = ("6", "6.1", "6.2", "6.3")             # heat pump PI loop in assist, rate limit, taper
+LEVEL_REVISIONS = ("6.1", "6.2", "6.3")                 # the loop's I term is a level in the head's own frame
 
 FLOOR_SENSOR_CAP = 85  # tekmar floor sensor cap, max_temp of the _floor entity
 
@@ -122,7 +123,7 @@ def round_like_jinja(value):
 class HeatStageController:
     """State and logic of one zone of the heat stage controller."""
 
-    def __init__(self, mode="full", tunables=None, revision="6.2"):
+    def __init__(self, mode="full", tunables=None, revision="6.3"):
         # mode "full": the controller as written
         # mode "nudge_only": no stored level; the floor minimum is built on
         #     the floor reading (floor reading + nudge, same window)
@@ -133,7 +134,7 @@ class HeatStageController:
             raise ValueError(f"unknown revision {revision!r}")
         self.mode = mode
         self.revision = revision
-        self.tunables = dict(DEFAULT_TUNABLES, **REVISION_TUNABLES[revision], **(tunables or {}))
+        self.tunables = {**DEFAULT_TUNABLES, **REVISION_TUNABLES[revision], **(tunables or {})}
 
         # Helpers (input_* entities in the package)
         self.stage = "radiant_only"
@@ -581,33 +582,43 @@ class RoomModel:
                                        - HOUSE_LOSS (Tm - To)
         fast mass: FAST_MASS_CAPACITY dTm2/dt = FAST_MASS_COUPLING (Tr - Tm2)
 
-    FLOOR_TO_ROOM = 1 / 0.6, so the floor needed to hold the room is
-    Tr + 0.6 (Tr - To), the same form as the k formula in the design notes.
+    The floor is heated by water that rises much less than the boiler supply
+    (FLOOR_WATER_*), and Q_gains includes OCCUPIED_GAINS while the house is in
+    use. Both, and most constants, were refitted on 2026-12-18 to three whole
+    weeks of field data (docs/heat_stage_sim_calibration_2026-12-18.md).
 
-    The building-mass node (furniture, walls and the open connection to the
-    rest of the house) and SUPPLY_TO_FLOOR were calibrated against the field
-    data of the week of 2026-11-28 (docs/heat_stage_sim_calibration_2026-12-05.md).
-    The fast mass node (furnishings and surfaces, time constant ~0.7 h), the
-    refit slow mass and HEAT_PUMP_FULL_OUTPUT come from both weeks to
-    2026-12-11, heat pump episodes included
-    (docs/heat_stage_sim_calibration_2026-12-11.md).
-    Passed as heat_pump_model to simulate(): CALIBRATION_2026_12_05 restores
-    the one-mass model of the first calibration, UNCALIBRATED_MODEL the model
-    before any calibration (no mass, SUPPLY_TO_FLOOR 0.7, heat pump 45).
+    The mass node is the structure and the rest of the house, the fast mass the
+    furnishings and surfaces. Earlier models can be passed as heat_pump_model
+    to simulate(): CALIBRATION_2026_12_11, CALIBRATION_2026_12_05 (one mass) and
+    UNCALIBRATED_MODEL (none); docs/heat_stage_sim_calibration_*.md has each.
     """
     ROOM_LOSS = 1.0
-    FLOOR_TO_ROOM = 1 / 0.6        # field data: holds (steady-state ratio 0.58-0.63)
-    FLOOR_CAPACITY = 20.0          # hours x heat units per degree; floor time constant 12 h holds
+    # Fitted 2026-12-18 to 19 days of field data as one run (calibrate_weeks.py --joined)
+    FLOOR_TO_ROOM = 1.02           # (was 1 / 0.6)
+    FLOOR_CAPACITY = 11.8          # floor time constant about 12 h, as before (was 20)
     ROOM_CAPACITY = 6.0            # the air; not identifiable from slow data, kept
-    SUPPLY_TO_FLOOR = 0.90         # heat transfer from the supply water when calling (was 0.7, then 0.95)
-    MASS_COUPLING = 5.35           # room air <-> building mass, in room-loss units (was 7)
-    MASS_CAPACITY = 225.0          # building mass; time constant 225 / 5.35 = about 42 h (was 18 h)
-    HOUSE_HEATING = 10.0           # the slow node is mostly the rest of the house: its own zones heat it
-                                   # toward the same setpoint, at this many units per F short (0: passive mass)
+    SUPPLY_TO_FLOOR = 2.91         # heat transfer from the floor water when calling
+    # Water reaching the floor: min(supply, AT_110 + SLOPE x (supply - 110)).
+    # It rises far less than the boiler supply (a mixing valve or the loop's
+    # flow; not measured). 140 and 0 send the supply straight to the floor.
+    FLOOR_WATER_AT_110 = 81.5
+    FLOOR_WATER_SLOPE = 0.328
+    OCCUPIED_GAINS = 18.0          # steady heat with the house in use: people, appliances, warmer rooms
+    OCCUPIED_SETPOINT = 66         # ...applied from this setpoint up (away is 60-65)
+    MASS_COUPLING = 3.3            # room air <-> building mass, in room-loss units
+    MASS_CAPACITY = 873.0          # building mass; time constant about 265 h (11 days), so where it
+                                   # starts matters: see initial_mass in simulate()
+    # Where the mass starts against the first setpoint, from the 19-day run: it
+    # never settled, staying below 70 F when occupied and above 65 F when away
+    OCCUPIED_MASS_OFFSET = -2.0
+    AWAY_MASS_OFFSET = 2.0
+    HOUSE_HEATING = 0.0            # heats the mass toward the setpoint, units per F short (2026-12-11: 10)
     HOUSE_LOSS = 0.0               # the rest of the house's own loss to outdoor, in room-loss units per F
     FAST_MASS_COUPLING = 40.5      # room air <-> fast mass (furnishings, surfaces)
     FAST_MASS_CAPACITY = 29.4      # time constant 29.4 / 40.5 = about 0.7 h
-    HEAT_PUMP_FULL_OUTPUT = 81.0   # fitted with the fast mass, which absorbs much of it (was 45)
+    HEAT_PUMP_FULL_OUTPUT = 68.6   # fitted with the fast mass, which absorbs much of it
+    FLOOR_CALL_LIMIT = 86          # radiant stops calling at this floor temperature. The field calls
+                                   # 70-80% at a reading of 85 (the cap only limits the floor minimum)
     HEAT_PUMP_SENSOR_OFFSET = -1.5 # the MHK2 reads this much below the tekmar
     TEKMAR_CYCLE_MINUTES = 14
     # tekmar air loop: proportional, 100% at 1.5 F below setpoint and 0% at
@@ -633,7 +644,8 @@ class RoomModel:
 
     # tekmar floor loop duty against (floor minimum - floor temperature),
     # from the observations in the design doc, section 7
-    FLOOR_LOOP_DUTY_POINTS = [(-2, 0.0), (-1, 0.05), (0, 0.55), (1, 0.72), (2, 1.0)]
+    # (2026-12-18: measured over three weeks, 30-minute windows)
+    FLOOR_LOOP_DUTY_POINTS = [(-3, 0.0), (-2, 0.15), (-1, 0.50), (0, 0.65), (1, 0.84), (2, 1.0)]
 
     def __init__(self, room_temp, floor_temp, seed=1):
         self.room_temp = room_temp
@@ -715,6 +727,10 @@ class RoomModel:
         """Navien outdoor reset plus boost, limited by the mixing valve."""
         return min(140, 100 + (70 - outdoor) + self.navien_boost)
 
+    def floor_water_temperature(self, outdoor):
+        supply = self.supply_temperature(outdoor)
+        return min(supply, self.FLOOR_WATER_AT_110 + self.FLOOR_WATER_SLOPE * (supply - 110))
+
     def floor_loop_duty(self):
         if self.floor_minimum <= 0:
             return 0.0
@@ -741,10 +757,10 @@ class RoomModel:
         # unrounded temperature, and the floor loop; it calls when either asks
         air_error = self.setpoint - (self.room_temp + self.room_sensor_noise)
         air_loop_duty = max(0.0, min(1.0, self.air_loop_base + air_error / 3))
-        if self.AIR_LOOP_INTEGRAL and self.floor_temp < FLOOR_SENSOR_CAP:
+        if self.AIR_LOOP_INTEGRAL and self.floor_temp < self.FLOOR_CALL_LIMIT:
             self.air_loop_base = max(0.0, min(1.0, self.air_loop_base + self.AIR_LOOP_INTEGRAL * air_error / 60))
         duty = max(air_loop_duty, self.floor_loop_duty())
-        if self.floor_temp >= FLOOR_SENSOR_CAP:
+        if self.floor_temp >= self.FLOOR_CALL_LIMIT:
             duty = 0.0
         self.duty = duty
         phase = minute % self.TEKMAR_CYCLE_MINUTES
@@ -756,7 +772,7 @@ class RoomModel:
             self.navien_boost = min(self.navien_boost + 0.3, 30)
         elif not self.calling:
             self.navien_boost = max(self.navien_boost - 1.0, 0)
-        floor_heat_target = (self.SUPPLY_TO_FLOOR * (self.supply_temperature(outdoor) - self.floor_temp)
+        floor_heat_target = (self.SUPPLY_TO_FLOOR * (self.floor_water_temperature(outdoor) - self.floor_temp)
                              if self.calling else 0.0)
         self.floor_heat += (floor_heat_target - self.floor_heat) * (1 - math.exp(-1 / 4))
 
@@ -784,6 +800,8 @@ class RoomModel:
         shift_target = self.HEATING_SENSOR_SHIFT * self.heat_pump_heat / self.HEAT_PUMP_FULL_OUTPUT
         self.sensor_shift += (shift_target - self.sensor_shift) * (1 - math.exp(-1 / self.SENSOR_SHIFT_MINUTES))
 
+        if self.setpoint >= self.OCCUPIED_SETPOINT:
+            gains = gains + self.OCCUPIED_GAINS
         hours = 1 / 60
         floor_change = (self.floor_heat - self.FLOOR_TO_ROOM * (self.floor_temp - self.room_temp)) / self.FLOOR_CAPACITY
         mass_flow = self.MASS_COUPLING * (self.room_temp - self.mass_temp)
@@ -802,21 +820,29 @@ class RoomModel:
 
 # Earlier room models, for comparisons (pass as heat_pump_model; they can be
 # combined with other overrides: dict(CALIBRATION_2026_12_05, **REALISTIC))
-CALIBRATION_2026_12_05 = dict(SUPPLY_TO_FLOOR=0.95, MASS_COUPLING=7.0, MASS_CAPACITY=130.0,
+_BEFORE_2026_12_18 = dict(FLOOR_TO_ROOM=1 / 0.6, FLOOR_CAPACITY=20.0, FLOOR_WATER_AT_110=140.0, FLOOR_WATER_SLOPE=0.0,
+                          OCCUPIED_GAINS=0.0, OCCUPIED_MASS_OFFSET=0.0, AWAY_MASS_OFFSET=0.0,
+                          FLOOR_CALL_LIMIT=FLOOR_SENSOR_CAP,
+                          FLOOR_LOOP_DUTY_POINTS=[(-2, 0.0), (-1, 0.05), (0, 0.55), (1, 0.72), (2, 1.0)])
+CALIBRATION_2026_12_11 = dict(_BEFORE_2026_12_18, SUPPLY_TO_FLOOR=0.90, MASS_COUPLING=5.35, MASS_CAPACITY=225.0,
+                              HOUSE_HEATING=10.0, HEAT_PUMP_FULL_OUTPUT=81.0)
+CALIBRATION_2026_12_05 = dict(_BEFORE_2026_12_18, SUPPLY_TO_FLOOR=0.95, MASS_COUPLING=7.0, MASS_CAPACITY=130.0,
                               FAST_MASS_COUPLING=0.0, HEAT_PUMP_FULL_OUTPUT=45.0,
                               AIR_LOOP_INTEGRAL=0.0, HOUSE_HEATING=0.0)
-UNCALIBRATED_MODEL = dict(SUPPLY_TO_FLOOR=0.7, MASS_COUPLING=0.0, FAST_MASS_COUPLING=0.0,
+UNCALIBRATED_MODEL = dict(_BEFORE_2026_12_18, SUPPLY_TO_FLOOR=0.7, MASS_COUPLING=0.0, FAST_MASS_COUPLING=0.0,
                           HEAT_PUMP_FULL_OUTPUT=45.0, AIR_LOOP_INTEGRAL=0.0, HOUSE_HEATING=0.0)
 
 
 def simulate(schedule, minutes, mode="full", warmup_minutes=36 * 60, initial=(68, 80),
-             seed=1, tunables=None, revision="6.2", heat_pump_model=None):
+             seed=1, tunables=None, revision="6.3", heat_pump_model=None, initial_mass=None):
     """Run the controller against the room model.
 
     schedule(minute) returns dict(outdoor=..., setpoint=..., gains=...) and is
     called for minute = -warmup_minutes ... minutes - 1.
     heat_pump_model: optional overrides of RoomModel's constants (HEAT_PUMP_*,
-    the realism switches, or UNCALIBRATED_MODEL for the pre-calibration room).
+    the realism switches, or an earlier calibration such as UNCALIBRATED_MODEL).
+    initial_mass: building mass temperature at the start (default: the first
+    setpoint, plus OCCUPIED_MASS_OFFSET or AWAY_MASS_OFFSET).
     Returns (rows, stage_changes) for minute >= 0, one row per minute.
     """
     room = RoomModel(*initial, seed=seed)
@@ -826,10 +852,12 @@ def simulate(schedule, minutes, mode="full", warmup_minutes=36 * 60, initial=(68
     outdoor_history = []
     rows = []
     room.setpoint = schedule(-warmup_minutes)["setpoint"]
-    # The building mass starts where the house has been held: its ~18 h time
-    # constant is too slow for the warm-up to settle it from `initial`
+    # The building mass is too slow for the warm-up to settle it from `initial`
     # (no effect with UNCALIBRATED_MODEL, where the mass is decoupled)
-    room.mass_temp = room.setpoint
+    if initial_mass is None:
+        initial_mass = room.setpoint + (room.OCCUPIED_MASS_OFFSET if room.setpoint >= room.OCCUPIED_SETPOINT
+                                        else room.AWAY_MASS_OFFSET)
+    room.mass_temp = initial_mass
     room.fast_mass_temp = room.setpoint
     previous_room_reading = room.room_reading
 
