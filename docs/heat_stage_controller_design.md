@@ -748,6 +748,8 @@ One setting: `heat_pump_command_deadband` 0.75 → 0.5 in both zones, which is 6
 
 Checked: `ha_runtime_test.py` passes all 39 checks in Home Assistant 2026.12.2, with the two deadband checks now testing plain rounding (a level of 64.4 holds 64, 64.6 moves to 65). In the simulator 6.3 is identical to 6.1.
 
+**Fix, 2026-12-19:** in assist with the room at setpoint, two runs under a second apart made the level change about −0.00008. Home Assistant renders that as `-8.3e-05` and keeps it as text, so the next comparison failed and the run stopped, skipping any zone after it. The next 5-minute run was unaffected, and the HA logs of 11-28 to 12-18 show no case of it. The level change is now rounded to 4 decimals. `ha_runtime_test.py` found this once it stopped waiting out fixed times (18 minutes before, about 15 seconds now); it has a check for runs half a second apart and one for controller errors in the log, 41 in all.
+
 Any later attempt at the setpoint hunting should change the proportional step, which causes most of it, not the rounding.
 
 ## 13. Rollout

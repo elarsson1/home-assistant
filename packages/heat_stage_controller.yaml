@@ -945,7 +945,10 @@ automation:
                         level_at_top: "{{ heat_pump_level >= heat_pump_ref + zone.heat_pump_window_lead }}"
                         level_at_bottom: "{{ heat_pump_level <= heat_pump_ref - zone.heat_pump_window_lag }}"
                     - variables:
-                        level_change: "{{ level_rate * minutes_since_last_run }}"
+                        # Rounded: with runs under a second apart this is about
+                        # -0.00008, which renders as -8.3e-05, and Home
+                        # Assistant keeps that as text (the run then fails)
+                        level_change: "{{ (level_rate * minutes_since_last_run) | round(4) }}"
                     - variables:
                         level_new: >-
                           {% if not heat_pump_reading_trusted or level_far_outside %}{{ level_anchor }}

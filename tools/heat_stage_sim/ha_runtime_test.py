@@ -13,13 +13,16 @@ do what the simulator does, in the Home Assistant version installed.
 Needs a Home Assistant install, which is large; use a separate venv:
   python3 -m venv /tmp/havenv && /tmp/havenv/bin/pip install homeassistant
   /tmp/havenv/bin/python -I tools/heat_stage_sim/ha_runtime_test.py
-It takes about four minutes (the heat pump script waits 5 s after each mode
-change) and prints PASS/FAIL per check. Exit status 1 if anything fails.
+or run it in the official image (repo root as the current directory):
+  docker run --rm -v "$PWD":/repo:ro --entrypoint python3 \\
+      ghcr.io/home-assistant/home-assistant:2026.12.2 -I -u /repo/tools/heat_stage_sim/ha_runtime_test.py
+The heat pump script's 5 s pause after a mode change is cut to 0.1 s in the
+test's copy of the package; --real-delay keeps it. Prints PASS/FAIL per check.
+Exit status 1 if anything fails.
 """
 import asyncio
 import logging
 import os
-import shutil
 import sys
 import tempfile
 from datetime import timedelta
@@ -96,14 +99,22 @@ async def main(config_dir):
     async def call(domain, service, data, blocking=True):
         await hass.services.async_call(domain, service, data, blocking=blocking)
 
-    async def settle():
-        for _ in range(60):
+    running = ("automation.heat_stage_controller", "script.hsc_set_stage",
+               "script.hsc_set_heat_pump", "script.hsc_set_floor_minimum")
+
+    async def settle(limit=60):
+        """Wait until the controller and its scripts are idle, seen twice in a row.
+
+        The count of running instances is the `current` attribute. An
+        automation's state is no use here: `on` means enabled, not running.
+        """
+        end, quiet = asyncio.get_running_loop().time() + limit, 0
+        while quiet < 2:
+            if asyncio.get_running_loop().time() > end:
+                raise TimeoutError("the controller is still running after %s s" % limit)
             await hass.async_block_till_done()
-            await asyncio.sleep(0.2)
-            if not any(hass.states.get(e).state == "on" for e in
-                       ("automation.heat_stage_controller", "script.hsc_set_heat_pump")):
-                break
-        await hass.async_block_till_done()
+            quiet = 0 if any(hass.states.get(e).attributes.get("current", 0) for e in running) else quiet + 1
+            await asyncio.sleep(0.05)
 
     async def setn(entity, value):
         await call("input_number", "set_value", {"entity_id": entity, "value": value})
@@ -115,14 +126,7 @@ async def main(config_dir):
 
     async def run():
         await call("automation", "trigger", {"entity_id": "automation.heat_stage_controller", "skip_condition": True})
-        for _ in range(30):  # the heat pump script waits 5 s after a mode change
-            await hass.async_block_till_done()
-            await asyncio.sleep(0.2)
-            if not any(hass.states.get(e).state == "on" for e in
-                       ("automation.heat_stage_controller", "script.hsc_set_heat_pump")):
-                break
-        await asyncio.sleep(6)
-        await hass.async_block_till_done()
+        await settle()
 
     def st(zone="living_room"):
         hp = hass.states.get(f"climate.{zone}")
@@ -428,6 +432,16 @@ async def main(config_dir):
     s = st()
     check("plain rounding: level 64.6 moves it to 65", s["stage"] == "assist" and s["hp_sp"] == 65, s)
 
+    # 18b. Runs about half a second apart with the room at setpoint: the level
+    # change is then so small that Home Assistant once kept it as text
+    # (-8.3e-05) and the run failed
+    for _ in range(4):
+        await asyncio.sleep(0.4)
+        await run()
+    s = st()
+    errors = [p for p in PROBLEMS if "heat_stage_controller" in p]
+    check("assist: runs half a second apart all complete", s["stage"] == "assist" and not errors, errors[:1] or s)
+
     # 19. Revision 6.2: outdoor reading missing. While the 24 h average is
     # missing the heat pump keeps its mode; after outdoor_missing_minutes it
     # rests. Radiant only, room at setpoint.
@@ -473,6 +487,9 @@ async def main(config_dir):
     d = st("den")
     check("den disabled: untouched", d["hp_mode"] == "off" and d["floor_min"] == 0, d)
 
+    errors = [p for p in PROBLEMS if "heat_stage_controller" in p]
+    check("no controller errors logged", not errors, errors[:1])
+
     await hass.async_stop()
     print("\nWarnings/errors logged:")
     for p in PROBLEMS:
@@ -484,7 +501,14 @@ async def main(config_dir):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as config_dir:
         os.makedirs(os.path.join(config_dir, "packages"))
-        shutil.copy(PACKAGE, os.path.join(config_dir, "packages", "heat_stage_controller.yaml"))
+        with open(PACKAGE) as handle:
+            package = handle.read()
+        if "--real-delay" not in sys.argv:
+            # The heat pump script's pause after a mode change; nothing here depends on its length
+            assert package.count("- delay: 5\n") == 1
+            package = package.replace("- delay: 5\n", "- delay: 0.1\n")
+        with open(os.path.join(config_dir, "packages", "heat_stage_controller.yaml"), "w") as handle:
+            handle.write(package)
         with open(os.path.join(config_dir, "packages", "rig.yaml"), "w") as handle:
             handle.write(rig_yaml())
         with open(os.path.join(config_dir, "configuration.yaml"), "w") as handle:
