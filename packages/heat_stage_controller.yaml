@@ -454,7 +454,7 @@ automation:
           offset_max_deviation: 3           # ignore heat pump readings further than this from where we expect them
           # --- revision 6.1: the heat pump, in its own frame (its reading as HA shows it) ---
           heat_pump_min_minutes_between_changes: 10  # at most one heat pump setpoint change per this many minutes while it heats
-          heat_pump_command_deadband: 0.75  # revision 6.2: in assist, keep the heat pump setpoint until the wanted value is this far from it
+          heat_pump_command_deadband: 0.5   # in assist, keep the heat pump setpoint until the wanted value is this far from it (0.5: plain rounding; 0.75 in revision 6.2)
           assist_start_bias: -0.5           # assist starts the level at head reading + tekmar gap + this
           level_rise_minutes_per_degree: 30    # the level rises 1 F per this many minutes while the room reads short
           level_settle_minutes_per_degree: 120 # ...falls 1 F per this many minutes while it reads at setpoint
@@ -502,7 +502,7 @@ automation:
           offset_learning_rate: 0.05
           offset_max_deviation: 3
           heat_pump_min_minutes_between_changes: 10
-          heat_pump_command_deadband: 0.75
+          heat_pump_command_deadband: 0.5
           assist_start_bias: -0.5
           level_rise_minutes_per_degree: 30
           level_settle_minutes_per_degree: 120
@@ -1372,11 +1372,12 @@ automation:
                     # target to modulate on instead of a call / satisfied
                     # switch every time the tekmar reading flickers.
                     #
-                    # Revision 6.2: deadband. While the heat pump heats, its
-                    # setpoint stays where it is until the wanted value is
-                    # heat_pump_command_deadband away from it. Plain rounding
-                    # stepped it 67 <-> 68 <-> 69 as the level wandered around
-                    # x.5 (field eval 2026-12-11: 62 changes, 47 reversals).
+                    # heat_pump_command_deadband (revision 6.2: 0.75, revision
+                    # 6.3: 0.5, plain rounding): the setpoint stays where it is
+                    # until the wanted value is this far from it. Most changes
+                    # come from the step above following the tekmar's
+                    # whole-degree reading, which a wider deadband does not stop
+                    # (docs/heat_stage_sim_calibration_2026-12-18.md, section 5).
                     - conditions:
                         - "{{ stage == 'assist' }}"
                       sequence:

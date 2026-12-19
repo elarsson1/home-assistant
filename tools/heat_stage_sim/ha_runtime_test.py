@@ -4,7 +4,7 @@ Boots Home Assistant in-process with packages/heat_stage_controller.yaml and
 stand-in entities under the same entity IDs (generic thermostats for the
 Mitsubishi heads and the tekmar air and floor entities, template sensors for
 the room and outdoor readings), then drives the actual automation through the
-revision 6.1 and 6.2 cases and checks the stage, heat pump and floor minimum after each
+revision 6.1 to 6.3 cases and checks the stage, heat pump and floor minimum after each
 run. Time-based rules are exercised by back-dating the helper timestamps.
 
 The simulator checks the logic; this checks that the YAML and its templates
@@ -405,9 +405,9 @@ async def main(config_dir):
     check("future last-change stamp does not block a change (recovery 63 + 2 = 65)", s["stage"] == "recovery"
           and s["hp_sp"] == 65, s)
 
-    # 18. Revision 6.2: assist deadband. Head in heat at 64, room at setpoint
-    # (no nudge): a level of 64.6 is under 0.75 F from 64 and holds it,
-    # where plain rounding would have sent 65; 64.8 moves it to 65.
+    # 18. Revision 6.3: the assist deadband is back at 0.5, plain rounding.
+    # Head in heat at 64, room at setpoint (no nudge): a level of 64.4 holds
+    # 64; 64.6 moves it to 65 (6.2's 0.75 would have held 64).
     await call("climate", "set_temperature", {"entity_id": "climate.living_room_radiant", "temperature": 65})
     await setn("input_number.t_outdoor", 32)
     await setn("input_number.t_living_room_room", 65)
@@ -416,17 +416,17 @@ async def main(config_dir):
     await call("climate", "set_temperature", {"entity_id": "climate.living_room", "temperature": 64})
     await stage("assist", minutes_ago=30)
     await set_ago(f"input_datetime.hsc_{lr}_last_short", 5)
+    await setn(f"input_number.hsc_{lr}_hp_level", 64.4)
+    await set_ago(stamp, 11)
+    await run()
+    s = st()
+    check("plain rounding: level 64.4 holds the setpoint at 64", s["stage"] == "assist"
+          and s["hp_sp"] == 64, s)
     await setn(f"input_number.hsc_{lr}_hp_level", 64.6)
     await set_ago(stamp, 11)
     await run()
     s = st()
-    check("deadband: level 64.6 holds the setpoint at 64 (rounding would send 65)", s["stage"] == "assist"
-          and s["hp_sp"] == 64, s)
-    await setn(f"input_number.hsc_{lr}_hp_level", 64.8)
-    await set_ago(stamp, 11)
-    await run()
-    s = st()
-    check("deadband: level 64.8 moves it to 65", s["stage"] == "assist" and s["hp_sp"] == 65, s)
+    check("plain rounding: level 64.6 moves it to 65", s["stage"] == "assist" and s["hp_sp"] == 65, s)
 
     # 19. Revision 6.2: outdoor reading missing. While the 24 h average is
     # missing the heat pump keeps its mode; after outdoor_missing_minutes it
