@@ -1,0 +1,83 @@
+# =============================================================================
+# Network - PACKAGE
+#
+# Client counts from the UniFi controller: every connected client, wired
+# clients (including VMs behind the Proxmox hosts), and per access point and
+# Wi-Fi network. New clients, access points and networks need no changes here.
+#
+# Signs in with the view-only UniFi account. The session cookie stays in Home
+# Assistant's HTTP session, which only keeps cookies for host names, so do not
+# replace the host name below with an IP address.
+#
+# Loaded by `homeassistant: packages: !include_dir_named packages` in
+# configuration.yaml. Needs this in secrets.yaml:
+#   unifi_login: '{"username": "...", "password": "...", "rememberMe": true}'
+# =============================================================================
+
+rest_command:
+  unifi_login:
+    url: https://unifi.axeltech.com/api/auth/login
+    method: post
+    content_type: application/json
+    payload: !secret unifi_login
+    verify_ssl: false
+  unifi_clients:
+    url: https://unifi.axeltech.com/proxy/network/api/s/default/stat/sta
+    verify_ssl: false
+
+# rest_command logs the payload of a request that fails as a warning, which for
+# the sign-in is the password.
+logger:
+  logs:
+    homeassistant.components.rest_command: error
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - action: rest_command.unifi_clients
+        response_variable: unifi
+        continue_on_error: true
+      # No session yet, or it expired: sign in and retry. After a failed sign-in
+      # only try every 5 minutes: UniFi rate-limits sign-ins, each attempt
+      # extends the block, and the UniFi integration uses the same account.
+      - if: >
+          {{ unifi is defined and unifi.status == 401
+             and (has_value('sensor.network_clients')
+                  or trigger.platform == 'homeassistant'
+                  or now().minute % 5 == 0) }}
+        then:
+          - action: rest_command.unifi_login
+            continue_on_error: true
+          - action: rest_command.unifi_clients
+            response_variable: unifi
+            continue_on_error: true
+    sensor:
+      - name: Network
+        unique_id: network_clients
+        default_entity_id: sensor.network_clients
+        icon: mdi:wifi
+        unit_of_measurement: devices
+        state_class: measurement
+        availability: "{{ unifi is defined and unifi.status == 200 }}"
+        state: "{{ unifi.content.data | count }}"
+        attributes:
+          wired: "{{ unifi.content.data | selectattr('is_wired') | list | count }}"
+          access_points: >
+            {% set ns = namespace(d={}) %}
+            {% for ap, c in unifi.content.data | rejectattr('is_wired') | selectattr('last_uplink_name', 'string') | groupby('last_uplink_name') %}
+              {% set ns.d = dict(ns.d, **{ap: c | count}) %}
+            {% endfor %}
+            {{ ns.d }}
+          networks: >
+            {% set ns = namespace(d={}) %}
+            {% for e in integration_entities('unifi') if device_attr(e, 'model') == 'UniFi WLAN' %}
+              {% set ns.d = dict(ns.d, **{device_attr(e, 'name'): 0}) %}
+            {% endfor %}
+            {% for ssid, c in unifi.content.data | rejectattr('is_wired') | selectattr('essid', 'string') | groupby('essid') %}
+              {% set ns.d = dict(ns.d, **{ssid: c | count}) %}
+            {% endfor %}
+            {{ ns.d }}
