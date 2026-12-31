@@ -1,0 +1,89 @@
+{
+    "title": "Inverso 👻",
+    "config": {
+        "step": {
+            "switch": {
+                "data": {
+                    "name": "Nome",
+                    "hide_source": "Ocultar entidade orixe",
+                    "entity_id": "Entidade orixe"
+                },
+                "title": "Inverso 👻"
+            },
+            "user": {
+                "description": "Este axudante permíteche inverter o comportamento dunha entidade. Por exemplo, inverter abrir/pechar ou acender/apagar en sensores binarios, cubertas, interruptores e válvulas.",
+                "menu_options": {
+                    "switch": "Inverter un interruptor",
+                    "binary_sensor": "Inverter un sensor binario",
+                    "cover": "Inverter unha cuberta",
+                    "valve": "Inverter unha válvula"
+                },
+                "title": "Inverso 👻"
+            },
+            "binary_sensor": {
+                "data": {
+                    "hide_source": "Ocultar entidade orixe",
+                    "name": "Nome",
+                    "entity_id": "Entidade orixe"
+                },
+                "title": "Inverso 👻"
+            },
+            "cover": {
+                "data": {
+                    "entity_id": "Entidade orixe",
+                    "hide_source": "Ocultar entidade orixe",
+                    "inverse_position": "Inverter a apertura, o peche e a posición",
+                    "inverse_tilt": "Inverter a inclinación",
+                    "name": "Nome"
+                },
+                "title": "Inverso 👻"
+            },
+            "valve": {
+                "data": {
+                    "entity_id": "Entidade orixe",
+                    "hide_source": "Ocultar entidade orixe",
+                    "name": "Nome"
+                },
+                "title": "Inverso 👻"
+            }
+        }
+    },
+    "options": {
+        "step": {
+            "switch": {
+                "data": {
+                    "hide_source": "Ocultar entidade orixe",
+                    "entity_id": "Entidade orixe",
+                    "name": "Nome"
+                },
+                "title": "Inverso 👻"
+            },
+            "binary_sensor": {
+                "title": "Inverso 👻",
+                "data": {
+                    "name": "Nome",
+                    "hide_source": "Ocultar entidade orixe",
+                    "entity_id": "Entidade orixe"
+                }
+            },
+            "cover": {
+                "data": {
+                    "entity_id": "Entidade orixe",
+                    "hide_source": "Ocultar entidade orixe",
+                    "inverse_position": "Inverter a apertura, o peche e a posición",
+                    "inverse_tilt": "Inverter a inclinación",
+                    "name": "Nome"
+                },
+                "title": "Inverso 👻"
+            },
+            "valve": {
+                "data": {
+                    "entity_id": "Entidade orixe",
+                    "hide_source": "Ocultar entidade orixe",
+                    "name": "Nome"
+                },
+                "title": "Inverso 👻"
+            }
+        }
+    }
+}

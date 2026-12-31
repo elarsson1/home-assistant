@@ -1,0 +1,54 @@
+{
+  "$schema": "../catalog.schema.json",
+  "schema_version": 1,
+  "domain": "ember_mug",
+  "repository": "sopelj/hass-ember-mug-component",
+  "name": "Ember Mug",
+  "device": "Ember mug",
+  "reviewed": {
+    "ref": "1.5.4",
+    "manifest_sha256": "85464b233ae137d9e89a048355b7b9618b66d824800116fac291debf461580af",
+    "config_flow_sha256": "36e23e6a8450e06877d0be60e4ef44e29eb51872af10a98b370f3029381ac3b4",
+    "date": "2026-12-30",
+    "by": "frenck",
+    "evidence": "manifest.json:4-21: each matcher asks for Ember Technologies' manufacturer ID 961 with the mug's name or one of its two services. config_flow.py:49-76 tries to connect and pair, but shows the card whether that works or not (67 has no return)"
+  },
+  "rules": [
+    {
+      "protocol": "bluetooth",
+      "match": {
+        "manufacturer_id": 961,
+        "local_name": "Ember C*"
+      },
+      "class": "a",
+      "evidence": "Manufacturer ID 961 is Ember Technologies, Inc. in the Bluetooth SIG's company identifiers, with the name of a ceramic mug or cup"
+    },
+    {
+      "protocol": "bluetooth",
+      "match": {
+        "manufacturer_id": 961,
+        "local_name": "Ember T*"
+      },
+      "class": "a",
+      "evidence": "Manufacturer ID 961 is Ember Technologies, Inc., with the name of a travel mug or tumbler"
+    },
+    {
+      "protocol": "bluetooth",
+      "match": {
+        "manufacturer_id": 961,
+        "service_uuid": "fc543621-236c-4c94-8fa9-944a3e5353fa"
+      },
+      "class": "a",
+      "evidence": "Manufacturer ID 961 is Ember Technologies, Inc., with Ember's own service"
+    },
+    {
+      "protocol": "bluetooth",
+      "match": {
+        "manufacturer_id": 961,
+        "service_uuid": "fc543622-236c-4c94-8fa9-944a3e5353fa"
+      },
+      "class": "a",
+      "evidence": "Manufacturer ID 961 is Ember Technologies, Inc., with Ember's second service"
+    }
+  ]
+}

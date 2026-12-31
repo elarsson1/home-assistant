@@ -1,0 +1,32 @@
+{
+  "$schema": "../catalog.schema.json",
+  "schema_version": 1,
+  "domain": "splashme",
+  "repository": "laboratoryyingong/splashme-home-assistant",
+  "name": "SplashMe Pool Systems",
+  "device": "SplashMe pool controller",
+  "reviewed": {
+    "ref": "v0.1.22",
+    "manifest_sha256": "d215c757d691a297002eda4968e04b4321fac0e2e023bbdd9c2dfe432ca50148",
+    "config_flow_sha256": "1891268f8c1466154f708fd81e73ee5bdf18f839da9142cb5f875a0051e36ea2",
+    "other_files_sha256": {
+      "lan.py": "a38bcca2ad26fdc614e6d7e06b184cb91d1aaa7f4768e4b86dc5bb4da0016ce5"
+    },
+    "date": "2026-12-26",
+    "by": "frenck",
+    "evidence": "manifest.json:20-22 announces _splashme._tcp. config_flow.py:133-164 aborts without a TXT mac (143-145) and takes the rest; the paired-account check (150-153) only applies once a SplashMe account entry exists, which needs the integration. SplashMe's own integration says controllers announce _splashme._tcp (lan.py:4) on a host named splashme-<last six of the MAC> (lan.py:801-803)"
+  },
+  "rules": [
+    {
+      "protocol": "zeroconf",
+      "match": {
+        "type": "_splashme._tcp.local.",
+        "properties": {
+          "mac": "?*"
+        }
+      },
+      "class": "a",
+      "evidence": "manifest.json:20-22. config_flow.py:143-145 aborts without a TXT mac that is not empty, so the matcher asks for the same. A type of SplashMe's own, announced by the controller from firmware 2.5.46 (lan.py:4, and the README)"
+    }
+  ]
+}

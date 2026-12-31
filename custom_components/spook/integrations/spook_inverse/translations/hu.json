@@ -1,0 +1,89 @@
+{
+    "title": "Inverz 👻",
+    "config": {
+        "step": {
+            "switch": {
+                "data": {
+                    "name": "Megnevezés",
+                    "hide_source": "Forrás entitás elrejtése",
+                    "entity_id": "Forrás entitás"
+                },
+                "title": "Inverz 👻"
+            },
+            "user": {
+                "description": "Ez a segéd lehetővé teszi egy entitás működésének megfordítását. Például megfordíthatod a bináris érzékelők, redőnyök, kapcsolók és szelepek nyitva/zárva vagy be-/kikapcsolt állapotát.",
+                "menu_options": {
+                    "switch": "Egy kapcsoló megfordítása",
+                    "binary_sensor": "Egy bináris érzékelő megfordítása",
+                    "cover": "Egy redőny megfordítása",
+                    "valve": "Egy szelep megfordítása"
+                },
+                "title": "Inverz 👻"
+            },
+            "binary_sensor": {
+                "data": {
+                    "hide_source": "Forrás entitás elrejtése",
+                    "name": "Megnevezés",
+                    "entity_id": "Forrás entitás"
+                },
+                "title": "Inverz 👻"
+            },
+            "cover": {
+                "data": {
+                    "entity_id": "Forrás entitás",
+                    "hide_source": "Forrás entitás elrejtése",
+                    "name": "Megnevezés",
+                    "inverse_position": "Nyitás, zárás és pozíció megfordítása",
+                    "inverse_tilt": "Billentés megfordítása"
+                },
+                "title": "Inverz 👻"
+            },
+            "valve": {
+                "data": {
+                    "entity_id": "Forrás entitás",
+                    "hide_source": "Forrás entitás elrejtése",
+                    "name": "Megnevezés"
+                },
+                "title": "Inverz 👻"
+            }
+        }
+    },
+    "options": {
+        "step": {
+            "switch": {
+                "data": {
+                    "hide_source": "Forrás entitás elrejtése",
+                    "entity_id": "Forrás entitás",
+                    "name": "Megnevezés"
+                },
+                "title": "Inverz 👻"
+            },
+            "binary_sensor": {
+                "title": "Inverz 👻",
+                "data": {
+                    "name": "Megnevezés",
+                    "hide_source": "Forrás entitás elrejtése",
+                    "entity_id": "Forrás entitás"
+                }
+            },
+            "cover": {
+                "data": {
+                    "entity_id": "Forrás entitás",
+                    "hide_source": "Forrás entitás elrejtése",
+                    "name": "Megnevezés",
+                    "inverse_position": "Nyitás, zárás és pozíció megfordítása",
+                    "inverse_tilt": "Billentés megfordítása"
+                },
+                "title": "Inverz 👻"
+            },
+            "valve": {
+                "data": {
+                    "entity_id": "Forrás entitás",
+                    "hide_source": "Forrás entitás elrejtése",
+                    "name": "Megnevezés"
+                },
+                "title": "Inverz 👻"
+            }
+        }
+    }
+}
