@@ -40,7 +40,8 @@
         "abort": {
             "already_configured": "Integration is already configured",
             "integration_not_added": "Integration not added, please add the integration first",
-            "created_sub_entry": "Battery Note created successfully"
+            "created_sub_entry": "Battery Note created successfully",
+            "device_not_found": "The discovered device no longer exists"
         },
         "error": {
             "unknown": "Bilinmeyen bir hata oluştu."
@@ -170,14 +171,16 @@
                     "hide_battery": "Hide battery",
                     "round_battery": "Round battery",
                     "default_battery_low_threshold": "Default battery low threshold",
-                    "battery_increase_threshold": "Default battery increase threshold"
+                    "battery_increase_threshold": "Default battery increase threshold",
+                    "auto_replace_battery": "Automatically replace battery"
                 },
                 "data_description": {
                     "show_all_devices": "Show all devices in the device dropdown, otherwise only those with batteries will be shown.",
                     "hide_battery": "Hide the standard battery when adding Battery+.",
                     "round_battery": "Round Battery+ to whole percentages.",
                     "default_battery_low_threshold": "The default threshold where a devices battery_low entity is set to true and the battery_notes_battery_threshold event is fired if the battery is below this threshold, can be overriden per device in device configuration.",
-                    "battery_increase_threshold": "The default threshold where the battery_notes_battery_increased event is fired, use this event for battery replaced automations. The threshold is the difference in increase between previous and current battery level, can be overriden per device in device configuration."
+                    "battery_increase_threshold": "The default threshold where the battery_notes_battery_increased event is fired, use this event for battery replaced automations. The threshold is the difference in increase between previous and current battery level, can be overriden per device in device configuration.",
+                    "auto_replace_battery": "Automatically mark the battery as replaced when the battery goes above the increase threshold. If a device has an increase threshold set this will be used instead of the global value. The battery_notes_battery_increased and battery_notes_battery_replaced events will still be raised to allow you to perform other actions via automations."
                 },
                 "sections": {
                     "advanced_settings": {
@@ -366,13 +369,13 @@
                 "step": {
                     "select_device": {
                         "data": {
-                            "device_id": "Device"
+                            "device_id": "Cihaz"
                         },
                         "data_description": {
                             "device_id": "The device this battery note should be linked to."
                         },
                         "description": "The battery note {name} was linked to a device which has been split into multiple devices.\n\nSelect the device this battery note should be linked to, or leave empty to remove the battery note.",
-                        "title": "Select device for {name}"
+                        "title": "{name} cihazını seç"
                     }
                 }
             },
@@ -386,9 +389,9 @@
     "selector": {
         "battery_low_event_types": {
             "options": {
-                "all": "All",
+                "all": "Tümü",
                 "low_state_transitions": "Low-state transitions",
-                "reminders": "Reminders"
+                "reminders": "Anımsatıcılar"
             }
         }
     },
@@ -414,7 +417,7 @@
             "description": "Triggers when a battery becomes low or a low battery reminder is raised.\nAutomations using this trigger must use Queued mode (`mode: queued`) because one action call can raise events for multiple battery notes in quick succession.",
             "fields": {
                 "event_types": {
-                    "name": "Event types",
+                    "name": "Etkinlik türleri",
                     "description": "All triggers when a battery becomes low and on reminders raised by Check Battery Low. Select Low-state transitions for low battery transitions only, or Reminders for action reminders."
                 }
             }

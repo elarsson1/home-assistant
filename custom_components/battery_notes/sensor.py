@@ -20,6 +20,7 @@ from homeassistant.const import (
     PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import TemplateError
@@ -28,14 +29,9 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.entity_registry import (
-    EVENT_ENTITY_REGISTRY_UPDATED,
-)
 from homeassistant.helpers.event import (
     EventStateChangedData,
     EventStateReportedData,
-    async_track_state_change_event,
-    async_track_state_report_event,
 )
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
@@ -234,6 +230,11 @@ class BatteryNotesTypeSensor(BatteryNotesEntity, RestoreSensor):
                 },
             )
 
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Continue reporting battery metadata after a rename."""
+        super().async_entity_id_changed(old_entity_id)
+
     @property
     def native_value(self) -> str:
         """Return the native value of the sensor."""
@@ -284,10 +285,6 @@ class BatteryNotesLastReplacedSensor(BatteryNotesEntity, SensorEntity):
         self._native_value: datetime | None = None
 
         self._set_native_value(log_on_error=False)
-
-    async def async_added_to_hass(self) -> None:
-        """Handle added to Hass."""
-        await super().async_added_to_hass()
 
     def _set_native_value(self, log_on_error=True):  # noqa: ARG002
         if last_replaced := self.coordinator.last_replaced:
@@ -373,10 +370,12 @@ class BatteryNotesBatteryPlusBaseSensor(BatteryNotesEntity, RestoreSensor):
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_native_unit_of_measurement = PERCENTAGE
 
+        self._wrapped_attributes: Mapping[str, Any] = {}
         self._last_ha_state_write: datetime | None = None
         self._last_written_battery_level: float | None = None
         self._last_written_last_replaced: datetime | None = None
         self._last_written_available: bool | None = None
+        self._last_written_source_icon: str | None = None
 
     @callback
     def _write_tracked_ha_state(self) -> None:
@@ -393,12 +392,14 @@ class BatteryNotesBatteryPlusBaseSensor(BatteryNotesEntity, RestoreSensor):
         current_last_replaced = (
             self.coordinator.last_replaced if self.enable_replaced else None
         )
+        source_icon = self._wrapped_attributes.get(EntityStateAttribute.ICON)
 
         if self._last_ha_state_write is not None:
             if (
                 current_battery_level == self._last_written_battery_level
                 and current_last_replaced == self._last_written_last_replaced
                 and self.available == self._last_written_available
+                and source_icon == self._last_written_source_icon
                 and (dt_util.utcnow() - self._last_ha_state_write).total_seconds()
                 < STATE_WRITE_INTERVAL_SECONDS
             ):
@@ -408,6 +409,7 @@ class BatteryNotesBatteryPlusBaseSensor(BatteryNotesEntity, RestoreSensor):
         self._last_written_battery_level = current_battery_level
         self._last_written_last_replaced = current_last_replaced
         self._last_written_available = self.available
+        self._last_written_source_icon = source_icon
         self.async_write_ha_state()
 
     @property
@@ -443,8 +445,6 @@ class BatteryNotesBatteryPlusBaseSensor(BatteryNotesEntity, RestoreSensor):
 
 class BatteryNotesBatteryPlusSensor(BatteryNotesBatteryPlusBaseSensor):
     """Represents a battery plus type sensor."""
-
-    _wrapped_attributes = None
 
     def __init__(  # noqa: PLR0913
         self,
@@ -514,13 +514,13 @@ class BatteryNotesBatteryPlusSensor(BatteryNotesBatteryPlusBaseSensor):
             self._write_tracked_ha_state()
             return
 
+        self._wrapped_attributes = wrapped_battery_state.attributes
         self.coordinator.current_battery_level = wrapped_battery_state.state
 
         await self.coordinator.async_request_refresh()
 
         self._attr_available = True
         self._attr_native_value = self.coordinator.rounded_battery_level
-        self._wrapped_attributes = wrapped_battery_state.attributes
 
         self._write_tracked_ha_state()
 
@@ -569,6 +569,7 @@ class BatteryNotesBatteryPlusSensor(BatteryNotesBatteryPlusBaseSensor):
             return
 
         self.coordinator.last_wrapped_battery_state_write = dt_util.utcnow()
+        self._wrapped_attributes = wrapped_battery_state.attributes
         self.coordinator.current_battery_level = wrapped_battery_state.state
 
         self.coordinator.last_reported = dt_util.utcnow()
@@ -582,143 +583,52 @@ class BatteryNotesBatteryPlusSensor(BatteryNotesBatteryPlusBaseSensor):
 
         self._attr_available = True
         self._attr_native_value = self.coordinator.rounded_battery_level
-        self._wrapped_attributes = wrapped_battery_state.attributes
 
         self._write_tracked_ha_state()
 
-    async def _register_entity_id_change_listener(
-        self,
-        entity_id: str,
-        source_entity_id: str,
-    ) -> None:
-        """Listen for battery entity_id changes and update battery_plus."""
-
-        async def _entity_rename_listener(
-            event: Event[er.EventEntityRegistryUpdatedData],
-        ) -> None:
-            """Handle renaming of the entity."""
-
-            new_entity_id = event.data["entity_id"]
-            old_entity_id = event.data.get("old_entity_id", None)
-
-            if not old_entity_id:
-                return
-
-            _LOGGER.debug(
-                "Entity id has been changed, updating battery notes plus entity. old_id=%s, new_id=%s",
-                old_entity_id,
-                new_entity_id,
+    @callback
+    def _async_set_wrapped_battery(self, source: er.RegistryEntry) -> None:
+        """Save the source link on the current Battery Plus registry entry."""
+        self.coordinator.wrapped_battery = source
+        registry = er.async_get(self.hass)
+        if registry.async_get(self.entity_id) is not None:
+            registry.async_update_entity_options(
+                self.entity_id, DOMAIN, {"entity_id": source.entity_id}
             )
-
-            entity_registry = er.async_get(self.hass)
-            if not entity_registry.async_get(entity_id):
-                return
-
-            new_wrapped_battery = entity_registry.async_get(new_entity_id)
-            self.coordinator.wrapped_battery = new_wrapped_battery
-
-            # Create a listener for the newly named battery entity
-            if self.coordinator.wrapped_battery:
-                self.async_on_remove(
-                    async_track_state_change_event(
-                        self.hass,
-                        [self.coordinator.wrapped_battery.entity_id],
-                        self.async_state_changed_listener,
-                    )
-                )
-
-                self.async_on_remove(
-                    async_track_state_report_event(
-                        self.hass,
-                        [self.coordinator.wrapped_battery.entity_id],
-                        self.async_state_reported_listener,
-                    )
-                )
-
-        @callback
-        def _filter_entity_id(event_data: Mapping[str, Any]) -> bool:
-            """Only dispatch the listener for update events concerning the source entity."""
-
-            return (
-                event_data["action"] == "update"
-                and "old_entity_id" in event_data
-                and event_data["old_entity_id"] == source_entity_id
-            )
-
-        self.async_on_remove(
-            self.hass.bus.async_listen(
-                EVENT_ENTITY_REGISTRY_UPDATED,
-                _entity_rename_listener,
-                event_filter=_filter_entity_id,
-            )
-        )
 
     async def async_added_to_hass(self) -> None:
         """Handle added to Hass."""
 
         await super().async_added_to_hass()
 
-        async def _async_state_changed_listener(
-            event: Event[EventStateChangedData] | None = None,
-        ) -> None:
-            """Handle child updates."""
-            await self.async_state_changed_listener(event)
-
-        async def _async_state_reported_listener(
-            event: Event[EventStateReportedData] | None = None,
-        ) -> None:
-            """Handle child updates."""
-            await self.async_state_reported_listener(event)
-
-        if self.coordinator.wrapped_battery:
-            self.async_on_remove(
-                async_track_state_change_event(
-                    self.hass,
-                    [self.coordinator.wrapped_battery.entity_id],
-                    _async_state_changed_listener,
-                )
+        if source := self.coordinator.wrapped_battery:
+            self._async_track_wrapped_source(
+                source,
+                self._async_set_wrapped_battery,
+                self.async_state_changed_listener,
+                self.async_state_reported_listener,
             )
 
-            self.async_on_remove(
-                async_track_state_report_event(
-                    self.hass,
-                    [self.coordinator.wrapped_battery.entity_id],
-                    _async_state_reported_listener,
-                )
-            )
+        await self.async_state_changed_listener()
 
-            await self._register_entity_id_change_listener(
-                self.entity_id,
-                self.coordinator.wrapped_battery.entity_id,
-            )
-
-        # Call once on adding
-        await _async_state_changed_listener()
-
-        # Update entity options
-        registry = er.async_get(self.hass)
-        if (
-            registry.async_get(self.entity_id) is not None
-            and self.coordinator.wrapped_battery
-        ):
-            registry.async_update_entity_options(
-                self.entity_id,
-                DOMAIN,
-                {"entity_id": self.coordinator.wrapped_battery.entity_id},
-            )
-
-        if not self.coordinator.wrapped_battery:
+        if not (source := self.coordinator.wrapped_battery):
             return
 
+        self._async_set_wrapped_battery(source)
         if self.domain_config.hide_battery:
             async_hide_source_battery(
                 self.hass,
                 self.coordinator.config_entry.runtime_data.store,
                 self.coordinator.subentry.subentry_id,
-                self.coordinator.wrapped_battery.entity_id,
+                source.entity_id,
             )
 
         await self.coordinator.async_refresh()
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Keep tracking the wrapped source after Battery Plus is renamed."""
+        super().async_entity_id_changed(old_entity_id)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -783,13 +693,6 @@ class BatteryNotesBatteryPlusTemplateSensor(
             round_battery=round_battery,
         )
         self._init_template_tracking(battery_percentage_template)
-
-    async def async_added_to_hass(self) -> None:
-        """Handle added to Hass."""
-
-        await super().async_added_to_hass()
-
-        self._async_start_template_tracking()
 
     @callback
     def _async_write_template_state(self) -> None:

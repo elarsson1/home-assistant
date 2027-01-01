@@ -10,12 +10,20 @@ import logging
 import re
 from copy import copy
 from datetime import datetime
+from functools import partial
 from types import MappingProxyType
 
-import voluptuous as vol
+import probatio
 from awesomeversion.awesomeversion import AwesomeVersion
 
-from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry, ConfigSubentry
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    SOURCE_IGNORE,
+    ConfigEntry,
+    ConfigEntryChange,
+    ConfigEntryState,
+    ConfigSubentry,
+)
 from homeassistant.const import (
     CONF_DEVICE_ID,
     __version__ as HA_VERSION,  # noqa: N812
@@ -29,6 +37,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.device import async_entity_id_to_device_id
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import ConfigType
@@ -41,6 +50,7 @@ from .common import (
 )
 from .const import (
     CONF_ADVANCED_SETTINGS,
+    CONF_AUTO_REPLACE_BATTERY,
     CONF_BATTERY_LOW_TEMPLATE,
     CONF_BATTERY_QUANTITY,
     CONF_BATTERY_TYPE,
@@ -63,7 +73,9 @@ from .const import (
     DEFAULT_BATTERY_INCREASE_THRESHOLD,
     DEFAULT_BATTERY_LOW_THRESHOLD,
     DOMAIN,
+    ISSUE_COMPOSITE_DEVICE_PREFIX,
     ISSUE_DEPRECATED_YAML,
+    ISSUE_MISSING_DEVICE_PREFIX,
     MIN_HA_VERSION,
     NAME as INTEGRATION_NAME,
     PLATFORMS,
@@ -85,23 +97,25 @@ from .store import async_get_registry
 _LOGGER = logging.getLogger(__name__)
 
 DISCOVERY_DELAY = 10
-CONFIG_SCHEMA = vol.Schema(
+CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: vol.All(
-            vol.Schema(
+        DOMAIN: probatio.All(
+            probatio.Schema(
                 {
-                    vol.Optional(CONF_ENABLE_AUTODISCOVERY, default=True): cv.boolean,
-                    vol.Optional(CONF_USER_LIBRARY, default=""): cv.string,
-                    vol.Optional(CONF_SHOW_ALL_DEVICES, default=False): cv.boolean,
-                    vol.Optional(CONF_ENABLE_REPLACED, default=True): cv.boolean,
-                    vol.Optional(CONF_HIDE_BATTERY, default=False): cv.boolean,
-                    vol.Optional(CONF_HIDE_BATTERY_LOW, default=False): cv.boolean,
-                    vol.Optional(CONF_ROUND_BATTERY, default=False): cv.boolean,
-                    vol.Optional(
+                    probatio.Optional(
+                        CONF_ENABLE_AUTODISCOVERY, default=True
+                    ): cv.boolean,
+                    probatio.Optional(CONF_USER_LIBRARY, default=""): cv.string,
+                    probatio.Optional(CONF_SHOW_ALL_DEVICES, default=False): cv.boolean,
+                    probatio.Optional(CONF_ENABLE_REPLACED, default=True): cv.boolean,
+                    probatio.Optional(CONF_HIDE_BATTERY, default=False): cv.boolean,
+                    probatio.Optional(CONF_HIDE_BATTERY_LOW, default=False): cv.boolean,
+                    probatio.Optional(CONF_ROUND_BATTERY, default=False): cv.boolean,
+                    probatio.Optional(
                         CONF_DEFAULT_BATTERY_LOW_THRESHOLD,
                         default=DEFAULT_BATTERY_LOW_THRESHOLD,
                     ): cv.positive_int,
-                    vol.Optional(
+                    probatio.Optional(
                         CONF_DEFAULT_BATTERY_INCREASE_THRESHOLD,
                         default=DEFAULT_BATTERY_INCREASE_THRESHOLD,
                     ): cv.positive_int,
@@ -109,7 +123,7 @@ CONFIG_SCHEMA = vol.Schema(
             ),
         ),
     },
-    extra=vol.ALLOW_EXTRA,
+    extra=probatio.ALLOW_EXTRA,
 )
 
 
@@ -136,7 +150,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[MY_KEY] = domain_config
     hass.data[DATA_LIBRARY] = Library(hass)
 
-    # Register custom services
     async_setup_services(hass)
 
     return True
@@ -144,7 +157,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: BatteryNotesConfigEntry
-) -> bool:
+) -> None:
     """Set up a config entry."""
 
     domain_config = hass.data[MY_KEY]
@@ -160,6 +173,9 @@ async def async_setup_entry(
     domain_config.default_battery_increased_threshold = config_entry.options[
         CONF_DEFAULT_BATTERY_INCREASE_THRESHOLD
     ]
+    domain_config.auto_replace_battery = config_entry.options.get(
+        CONF_AUTO_REPLACE_BATTERY, False
+    )
 
     domain_config.enable_autodiscovery = config_entry.options[CONF_ADVANCED_SETTINGS][
         CONF_ENABLE_AUTODISCOVERY
@@ -187,63 +203,71 @@ async def async_setup_entry(
     discovery_manager = DiscoveryManager(hass, domain_config)
 
     config_entry.runtime_data.subentry_coordinators = {}
-    for subentry in config_entry.get_subentries_of_type(SUBENTRY_BATTERY_NOTE):
-        device_id = subentry.data.get(CONF_DEVICE_ID, None)
+    with ir.async_refresh_issues(
+        hass,
+        DOMAIN,
+        issue_id_pattern=f"(?:{ISSUE_COMPOSITE_DEVICE_PREFIX}|{ISSUE_MISSING_DEVICE_PREFIX})",
+        config_entry_id=config_entry.entry_id,
+    ):
+        for subentry in config_entry.get_subentries_of_type(SUBENTRY_BATTERY_NOTE):
+            device_id = subentry.data.get(CONF_DEVICE_ID)
+            issue_id = composite_device_issue_id(subentry.subentry_id)
 
-        # Entity notes link through their entity and use its current device instead
-        if (
-            device_id is not None
-            and not subentry.data.get(CONF_SOURCE_ENTITY_ID)
-            and is_composite_device_id(hass, device_id)
-        ):
-            # The device was split into one device per config entry; ask the user to
-            # select a device again
-            ir.async_create_issue(
+            # Entity notes link through their entity and use its current device instead
+            if (
+                device_id is not None
+                and not subentry.data.get(CONF_SOURCE_ENTITY_ID)
+                and is_composite_device_id(hass, device_id)
+            ):
+                ir.async_create_issue(
+                    hass,
+                    DOMAIN,
+                    issue_id,
+                    config_entry_id=config_entry.entry_id,
+                    config_subentry_id=subentry.subentry_id,
+                    data={
+                        "entry_id": config_entry.entry_id,
+                        "subentry_id": subentry.subentry_id,
+                    },
+                    is_fixable=True,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="composite_device_id",
+                    translation_placeholders={"name": subentry.title},
+                )
+            else:
+                # Also clear issues raised before config-entry ownership.
+                ir.async_delete_issue(hass, DOMAIN, issue_id, defer_to_refresh=True)
+
+            coordinator = BatteryNotesSubentryCoordinator(hass, config_entry, subentry)
+            config_entry.runtime_data.subentry_coordinators[subentry.subentry_id] = (
+                coordinator
+            )
+
+            wrapped_entities = (
+                coordinator.wrapped_battery,
+                coordinator.wrapped_battery_low,
+            )
+            async_unhide_source_batteries(
                 hass,
-                DOMAIN,
-                composite_device_issue_id(subentry.subentry_id),
-                data={
-                    "entry_id": config_entry.entry_id,
-                    "subentry_id": subentry.subentry_id,
+                domain_config.store,
+                subentry.subentry_id,
+                {
+                    entity.id
+                    for entity in wrapped_entities
+                    if entity is not None and domain_config.hide_battery
                 },
-                is_fixable=True,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key="composite_device_id",
-                translation_placeholders={"name": subentry.title},
-            )
-        else:
-            ir.async_delete_issue(
-                hass,
-                DOMAIN,
-                composite_device_issue_id(subentry.subentry_id),
             )
 
-        coordinator = BatteryNotesSubentryCoordinator(hass, config_entry, subentry)
-        config_entry.runtime_data.subentry_coordinators[subentry.subentry_id] = (
-            coordinator
-        )
-
-        wrapped_entities = (
-            coordinator.wrapped_battery,
-            coordinator.wrapped_battery_low,
-        )
-        async_unhide_source_batteries(
-            hass,
-            domain_config.store,
-            subentry.subentry_id,
-            {
-                entity.id
-                for entity in wrapped_entities
-                if entity is not None and domain_config.hide_battery
-            },
-        )
-
-        assert subentry.unique_id
+            assert subentry.unique_id
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
     config_entry.async_on_unload(
-        config_entry.add_update_listener(_async_update_listener)
+        async_dispatcher_connect(
+            hass,
+            SIGNAL_CONFIG_ENTRY_CHANGED,
+            partial(_async_reload_changed_subentries, hass, config_entry),
+        )
     )
 
     library_updater = LibraryUpdater(hass)
@@ -278,15 +302,13 @@ async def async_setup_entry(
         )
     )
 
-    return True
-
 
 async def async_unload_entry(
     hass: HomeAssistant, config_entry: BatteryNotesConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
 
-    return await hass.config_entries.async_unload_platforms(config_entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
 
 
 async def async_remove_entry(
@@ -296,16 +318,8 @@ async def async_remove_entry(
 
     store = await async_get_registry(hass)
 
-    for subentry in config_entry.subentries.values():
-        ir.async_delete_issue(
-            hass, DOMAIN, missing_device_issue_id(subentry.subentry_id)
-        )
-        ir.async_delete_issue(
-            hass, DOMAIN, composite_device_issue_id(subentry.subentry_id)
-        )
-
-        if subentry.subentry_type == SUBENTRY_BATTERY_NOTE:
-            async_unhide_source_batteries(hass, store, subentry.subentry_id)
+    for subentry in config_entry.get_subentries_of_type(SUBENTRY_BATTERY_NOTE):
+        async_unhide_source_batteries(hass, store, subentry.subentry_id)
 
 
 async def async_migrate_integration(hass: HomeAssistant, config: ConfigType) -> None:  # noqa: PLR0912, PLR0915
@@ -507,7 +521,7 @@ def _split_battery_type(battery_type: str) -> tuple[str, int]:
 
 async def async_migrate_entry(
     hass: HomeAssistant, config_entry: BatteryNotesConfigEntry
-) -> bool:
+) -> None:
     """Migrate old config."""
     _LOGGER.debug(
         "Migrating configuration from version %s.%s",
@@ -515,15 +529,11 @@ async def async_migrate_entry(
         config_entry.minor_version,
     )
 
-    if config_entry.version > 5:
-        # This means the user has downgraded from a future version
-        return False
-
     if config_entry.version < 5 and config_entry.source == SOURCE_IGNORE:
         hass.config_entries.async_update_entry(
             config_entry, version=5, title=config_entry.title
         )
-        return True
+        return
 
     if config_entry.version == 3:
         for subentry in config_entry.subentries.values():
@@ -580,18 +590,21 @@ async def async_migrate_entry(
         await store.async_save()
         hass.config_entries.async_update_entry(config_entry, version=5)
 
-    return True
 
-
-async def _async_update_listener(
-    hass: HomeAssistant, config_entry: BatteryNotesConfigEntry
+async def _async_reload_changed_subentries(
+    hass: HomeAssistant,
+    config_entry: BatteryNotesConfigEntry,
+    change: ConfigEntryChange,
+    updated_entry: ConfigEntry,
 ) -> None:
-    """Update the device and related entities.
-
-    Triggered when the device is renamed on the frontend, or when sub entries are updated.
-
-    Look at sub entries and remove any that are no longer present.
-    """
+    """Clean up removed notes and reload after a subentry change."""
+    if (
+        change is not ConfigEntryChange.UPDATED
+        or updated_entry is not config_entry
+        or config_entry.state is not ConfigEntryState.LOADED
+        or config_entry.runtime_data.loaded_subentries == config_entry.subentries
+    ):
+        return
 
     for subentry in config_entry.runtime_data.loaded_subentries.values():
         if subentry.subentry_id not in config_entry.subentries:
@@ -600,9 +613,7 @@ async def _async_update_listener(
             )
 
     domain_config = config_entry.runtime_data.domain_config
-    domain_config.skip_library_download = (
-        config_entry.runtime_data.loaded_subentries != config_entry.subentries
-    )
+    domain_config.skip_library_download = True
     try:
         await hass.config_entries.async_reload(config_entry.entry_id)
     finally:
@@ -628,13 +639,15 @@ async def _async_remove_subentry(
     )
     assert coordinator
 
-    # Remove any issues raised
-    ir.async_delete_issue(hass, DOMAIN, missing_device_issue_id(subentry.subentry_id))
-    ir.async_delete_issue(
-        hass,
-        DOMAIN,
+    # Core clears linked issues; older issues can lack a subentry link.
+    issue_registry = ir.async_get(hass)
+    for issue_id in (
+        missing_device_issue_id(subentry.subentry_id),
         composite_device_issue_id(subentry.subentry_id),
-    )
+    ):
+        issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+        if issue is not None and issue.config_subentry_id is None:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
 
     # Remove store entries
     if remove_store_entries:
